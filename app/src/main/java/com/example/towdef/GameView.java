@@ -40,6 +40,9 @@ public class GameView extends View {
 
     float WORLD_W = 70000, WORLD_H = 43000;
     Bitmap[] maps = new Bitmap[4];
+    // ===== ICON TOWER 9 BIJI - [type][level] =====
+    // type: 0=MG, 1=Laser, 2=Missile. level: 0=Basic, 1=Upg1, 2=Upg2
+    Bitmap[][] towerIcons = new Bitmap[3][3];
     int mapId = 0;
     Random rnd = new Random();
     float zoom = 1.0f, offX = 0, offY = 0, lastDist = 0, lastX = 0, lastY = 0;
@@ -53,12 +56,14 @@ public class GameView extends View {
     static class Enemy { float dist; float hp; float maxHp; boolean dead; }
     ArrayList<Enemy> enemies = new ArrayList<>();
     float spawnTimer = 0;
-
     static class Tower { int type; int level; float value; float damage; float range; long lastShot; }
     Tower[] towers = new Tower[20];
-
-    static class Shot { float x1,y1,x2,y2; int color; long born; }
-    ArrayList<Shot> shots = new ArrayList<>();
+    static class Bullet { float x, y, vx, vy; float life; int type; Enemy target; float age; float angle; }
+    ArrayList<Bullet> bullets = new ArrayList<>();
+    static class Beam { float x1,y1,x2,y2; long born; }
+    ArrayList<Beam> beams = new ArrayList<>();
+    static class Boom { float x, y; long born; ArrayList<float[]> parts = new ArrayList<>(); }
+    ArrayList<Boom> booms = new ArrayList<>();
 
     float[][] slots = {
         {5500,8500},{15500,6500},{25500,8500},{35500,6500},{45500,8500},{55500,6500},{65000,8500},
@@ -74,291 +79,221 @@ public class GameView extends View {
     };
 
     public GameView(Context c) {
-        super(c);
-        p.setAntiAlias(true);
+        super(c); p.setAntiAlias(true);
         try {
             maps[0] = BitmapFactory.decodeResource(c.getResources(), R.drawable.map1);
             maps[1] = BitmapFactory.decodeResource(c.getResources(), R.drawable.map2);
             maps[2] = BitmapFactory.decodeResource(c.getResources(), R.drawable.map3);
             maps[3] = BitmapFactory.decodeResource(c.getResources(), R.drawable.map4);
         } catch (Exception e) { }
+        // ===== LOAD 9 ICON - PASTIKNO JENENG FILE E PODO =====
+        try {
+            towerIcons[0][0] = BitmapFactory.decodeResource(c.getResources(), R.drawable.mg_0);
+            towerIcons[0][1] = BitmapFactory.decodeResource(c.getResources(), R.drawable.mg_1);
+            towerIcons[0][2] = BitmapFactory.decodeResource(c.getResources(), R.drawable.mg_2);
+            towerIcons[1][0] = BitmapFactory.decodeResource(c.getResources(), R.drawable.laser_0);
+            towerIcons[1][1] = BitmapFactory.decodeResource(c.getResources(), R.drawable.laser_1);
+            towerIcons[1][2] = BitmapFactory.decodeResource(c.getResources(), R.drawable.laser_2);
+            towerIcons[2][0] = BitmapFactory.decodeResource(c.getResources(), R.drawable.missile_0);
+            towerIcons[2][1] = BitmapFactory.decodeResource(c.getResources(), R.drawable.missile_1);
+            towerIcons[2][2] = BitmapFactory.decodeResource(c.getResources(), R.drawable.missile_2);
+        } catch (Exception e) { }
         pickNewMap();
     }
 
-    float priceFor(int type) {
-        if (type == 0) return S.basicTowerPrice * 0.75f;
-        if (type == 1) return S.basicTowerPrice * 1.05f;
-        return S.basicTowerPrice * 1.27f;
-    }
-    float damageFor(int type) { if (type == 0) return S.mgDamage; if (type == 1) return S.laserDamage; return S.missileDamage; }
-    String towerName(int type) { if (type == 0) return "MACHINE GUN"; if (type == 1) return "LASER"; return "MISSILE / DRONE"; }
-    int towerColor(int type) { if (type == 0) return Color.rgb(255,180,0); if (type == 1) return Color.rgb(0,220,255); return Color.rgb(180,80,255); }
+    float priceFor(int type) { if (type==0) return S.basicTowerPrice*0.75f; if (type==1) return S.basicTowerPrice*1.05f; return S.basicTowerPrice*1.27f; }
+    float damageFor(int type) { if (type==0) return S.mgDamage; if (type==1) return S.laserDamage; return S.missileDamage; }
+    String towerName(int type) { if (type==0) return "MACHINE GUN"; if (type==1) return "LASER"; return "MISSILE / DRONE"; }
+    int towerColor(int type) { if (type==0) return Color.rgb(255,180,0); if (type==1) return Color.rgb(150,255,0); return Color.rgb(180,80,255); }
 
     public void pickNewMap() {
-        mapId = rnd.nextInt(4);
-        enemies.clear(); shots.clear();
-        for (int i = 0; i < 20; i++) towers[i] = null;
-        coin = S.playerInitialCoin; wave = 1; enemiesKilled = 0; spawnTimer = 0;
-        zoom = 1.0f; offX = 0; offY = 0; paused = false;
+        mapId = rnd.nextInt(4); enemies.clear(); bullets.clear(); beams.clear(); booms.clear();
+        for (int i=0;i<20;i++) towers[i]=null;
+        coin=S.playerInitialCoin; wave=1; enemiesKilled=0; spawnTimer=0; zoom=1.0f; offX=0; offY=0; paused=false;
     }
     public void restartGame() { pickNewMap(); invalidate(); }
-    float sx(float wx) { return wx / WORLD_W * getWidth(); }
-    float sy(float wy) { return wy / WORLD_H * getHeight(); }
-    String mapName() {
-        if (mapId == 0) return "MAP 1 - DOUBLE LOOP";
-        if (mapId == 1) return "MAP 2 - S-CURVE";
-        if (mapId == 2) return "MAP 3 - ZIGZAG";
-        return "MAP 4 - SPIRAL";
-    }
+    float sx(float wx) { return wx/WORLD_W*getWidth(); }
+    float sy(float wy) { return wy/WORLD_H*getHeight(); }
+    String mapName() { if (mapId==0) return "MAP 1 - DOUBLE LOOP"; if (mapId==1) return "MAP 2 - S-CURVE"; if (mapId==2) return "MAP 3 - ZIGZAG"; return "MAP 4 - SPIRAL"; }
     float[] posOnPath(float dist) {
-        float[][] path = paths[mapId];
-        float remain = dist;
-        for (int i = 0; i < path.length - 1; i++) {
-            float x1 = path[i][0], y1 = path[i][1];
-            float x2 = path[i+1][0], y2 = path[i+1][1];
-            float seg = (float) Math.sqrt((x2-x1)*(x2-x1)+(y2-y1)*(y2-y1));
-            if (remain <= seg) {
-                float t = seg == 0 ? 0 : remain / seg;
-                return new float[]{ x1 + (x2-x1)*t, y1 + (y2-y1)*t };
-            }
-            remain -= seg;
+        float[][] path = paths[mapId]; float remain = dist;
+        for (int i=0;i<path.length-1;i++) {
+            float x1=path[i][0], y1=path[i][1], x2=path[i+1][0], y2=path[i+1][1];
+            float seg=(float)Math.sqrt((x2-x1)*(x2-x1)+(y2-y1)*(y2-y1));
+            if (remain<=seg) { float t=seg==0?0:remain/seg; return new float[]{x1+(x2-x1)*t, y1+(y2-y1)*t}; }
+            remain-=seg;
         }
-        float[] last = path[path.length-1];
-        return new float[]{ last[0], last[1] };
+        float[] last=path[path.length-1]; return new float[]{last[0], last[1]};
     }
-    float pathTotalLength() {
-        float[][] path = paths[mapId];
-        float total = 0;
-        for (int i = 0; i < path.length-1; i++) {
-            float dx = path[i+1][0]-path[i][0], dy = path[i+1][1]-path[i][1];
-            total += Math.sqrt(dx*dx+dy*dy);
-        }
-        return total;
+    float pathTotalLength() { float[][] path=paths[mapId]; float total=0; for(int i=0;i<path.length-1;i++){float dx=path[i+1][0]-path[i][0], dy=path[i+1][1]-path[i][1]; total+=Math.sqrt(dx*dx+dy*dy);} return total; }
+    void makeBoom(float wx, float wy) {
+        Boom b = new Boom(); b.x=wx; b.y=wy; b.born=System.currentTimeMillis();
+        for(int i=0;i<28;i++){ float ang=(float)(Math.random()*Math.PI*2); float sp=1200+rnd.nextFloat()*3800; int col; if(i<10) col=Color.rgb(255,220,0); else if(i<20) col=Color.rgb(255,120,0); else col=Color.rgb(150,150,150); b.parts.add(new float[]{(float)Math.cos(ang)*sp, (float)Math.sin(ang)*sp, col, 800+rnd.nextFloat()*1400}); }
+        booms.add(b);
     }
 
     RectF btnQuit, btnPause, btnSetting, btnRestart;
-    boolean hit(RectF r, float x, float y) { return r != null && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; }
-
-    void showQuitDialog() {
-        new AlertDialog.Builder(getContext()).setTitle("QUIT GAME?").setMessage("Yakin metu soko game?")
-            .setPositiveButton("YES", (d,w) -> ((Activity)getContext()).finish())
-            .setNegativeButton("NO", null).show();
-    }
-    void showRestartDialog() {
-        new AlertDialog.Builder(getContext()).setTitle("RESTART GAME?").setMessage("Yakin restart? Coin + tower balek awal, map ganti acak.")
-            .setPositiveButton("SURE", (d,w) -> restartGame())
-            .setNegativeButton("CANCEL", null).show();
-    }
+    boolean hit(RectF r, float x, float y) { return r!=null && x>=r.left && x<=r.right && y>=r.top && y<=r.bottom; }
+    void showQuitDialog() { new AlertDialog.Builder(getContext()).setTitle("QUIT GAME?").setMessage("Yakin metu soko game?").setPositiveButton("YES",(d,w)->((Activity)getContext()).finish()).setNegativeButton("NO",null).show(); }
+    void showRestartDialog() { new AlertDialog.Builder(getContext()).setTitle("RESTART GAME?").setMessage("Yakin restart? Coin + tower balek awal.").setPositiveButton("SURE",(d,w)->restartGame()).setNegativeButton("CANCEL",null).show(); }
     void showSettingDialog() {
-        Context ctx = getContext();
-        LinearLayout lay = new LinearLayout(ctx); lay.setOrientation(LinearLayout.VERTICAL); lay.setPadding(40,20,40,20);
-        EditText e1 = addField(lay, "Basic Tower Price", String.valueOf(S.basicTowerPrice));
-        EditText e2 = addField(lay, "Enemy baseline strength (HP)", String.valueOf(S.enemyBaselineStrength));
-        EditText e3 = addField(lay, "Machine Gun Damage", String.valueOf(S.mgDamage));
-        EditText e4 = addField(lay, "Laser Damage", String.valueOf(S.laserDamage));
-        EditText e5 = addField(lay, "Missile / Drone Damage", String.valueOf(S.missileDamage));
-        EditText e6 = addField(lay, "Tower Firing Rate (shot/detik)", String.valueOf(S.towerFiringRate));
-        EditText e7 = addField(lay, "Enemy Walking Speed", String.valueOf(S.enemyWalkingSpeed));
-        EditText e8 = addField(lay, "Enemy units per wave", String.valueOf(S.enemyPerWave));
-        EditText e9 = addField(lay, "Enemy wave amount", String.valueOf(S.waveAmount));
-        EditText e10 = addField(lay, "Missile / Drone max speed", String.valueOf(S.missileMaxSpeed));
-        EditText e11 = addField(lay, "Missile / Drone endurance (detik)", String.valueOf(S.missileEndurance));
-        EditText e12 = addField(lay, "Player initial coin", String.valueOf(S.playerInitialCoin));
-        new AlertDialog.Builder(ctx).setTitle("SETTING").setView(lay)
-            .setPositiveButton("SAVE", (d,w) -> {
-                try {
-                    S.basicTowerPrice = Integer.parseInt(e1.getText().toString());
-                    S.enemyBaselineStrength = Integer.parseInt(e2.getText().toString());
-                    S.mgDamage = Integer.parseInt(e3.getText().toString());
-                    S.laserDamage = Integer.parseInt(e4.getText().toString());
-                    S.missileDamage = Integer.parseInt(e5.getText().toString());
-                    S.towerFiringRate = Float.parseFloat(e6.getText().toString());
-                    S.enemyWalkingSpeed = Float.parseFloat(e7.getText().toString());
-                    S.enemyPerWave = Integer.parseInt(e8.getText().toString());
-                    S.waveAmount = Integer.parseInt(e9.getText().toString());
-                    S.missileMaxSpeed = Float.parseFloat(e10.getText().toString());
-                    S.missileEndurance = Float.parseFloat(e11.getText().toString());
-                    S.playerInitialCoin = Integer.parseInt(e12.getText().toString());
-                    Toast.makeText(ctx, "Setting disimpen! RESTART ben kepake.", Toast.LENGTH_SHORT).show();
-                } catch (Exception ex) { Toast.makeText(ctx, "Input salah", Toast.LENGTH_SHORT).show(); }
-            }).setNegativeButton("CANCEL", null).show();
+        Context ctx=getContext(); android.widget.ScrollView scroll=new android.widget.ScrollView(ctx);
+        LinearLayout lay=new LinearLayout(ctx); lay.setOrientation(LinearLayout.VERTICAL); lay.setPadding(40,20,40,20); scroll.addView(lay);
+        EditText e1=addField(lay,"Basic Tower Price",String.valueOf(S.basicTowerPrice));
+        EditText e2=addField(lay,"Enemy baseline strength (HP)",String.valueOf(S.enemyBaselineStrength));
+        EditText e3=addField(lay,"Machine Gun Damage",String.valueOf(S.mgDamage));
+        EditText e4=addField(lay,"Laser Damage",String.valueOf(S.laserDamage));
+        EditText e5=addField(lay,"Missile / Drone Damage",String.valueOf(S.missileDamage));
+        EditText e6=addField(lay,"Tower Firing Rate (shot/detik)",String.valueOf(S.towerFiringRate));
+        EditText e7=addField(lay,"Enemy Walking Speed",String.valueOf(S.enemyWalkingSpeed));
+        EditText e8=addField(lay,"Enemy units per wave",String.valueOf(S.enemyPerWave));
+        EditText e9=addField(lay,"Enemy wave amount",String.valueOf(S.waveAmount));
+        EditText e10=addField(lay,"Missile / Drone max speed",String.valueOf(S.missileMaxSpeed));
+        EditText e11=addField(lay,"Missile / Drone endurance (detik)",String.valueOf(S.missileEndurance));
+        EditText e12=addField(lay,"Player initial coin",String.valueOf(S.playerInitialCoin));
+        new AlertDialog.Builder(ctx).setTitle("SETTING").setView(scroll)
+            .setPositiveButton("SAVE",(d,w)->{ try{ S.basicTowerPrice=Integer.parseInt(e1.getText().toString()); S.enemyBaselineStrength=Integer.parseInt(e2.getText().toString()); S.mgDamage=Integer.parseInt(e3.getText().toString()); S.laserDamage=Integer.parseInt(e4.getText().toString()); S.missileDamage=Integer.parseInt(e5.getText().toString()); S.towerFiringRate=Float.parseFloat(e6.getText().toString()); S.enemyWalkingSpeed=Float.parseFloat(e7.getText().toString()); S.enemyPerWave=Integer.parseInt(e8.getText().toString()); S.waveAmount=Integer.parseInt(e9.getText().toString()); S.missileMaxSpeed=Float.parseFloat(e10.getText().toString()); S.missileEndurance=Float.parseFloat(e11.getText().toString()); S.playerInitialCoin=Integer.parseInt(e12.getText().toString()); Toast.makeText(ctx,"Setting disimpen! RESTART ben kepake.",Toast.LENGTH_SHORT).show(); }catch(Exception ex){Toast.makeText(ctx,"Input salah",Toast.LENGTH_SHORT).show();} })
+            .setNegativeButton("CANCEL",null).show();
     }
-    EditText addField(LinearLayout lay, String label, String val) {
-        TextView t = new TextView(getContext()); t.setText(label); lay.addView(t);
-        EditText e = new EditText(getContext()); e.setText(val); e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL); lay.addView(e);
-        return e;
-    }
+    EditText addField(LinearLayout lay, String label, String val) { TextView t=new TextView(getContext()); t.setText(label); lay.addView(t); EditText e=new EditText(getContext()); e.setText(val); e.setInputType(InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL); lay.addView(e); return e; }
     void showBuildDialog(int idx) {
-        String[] items = {
-            "MACHINE GUN - " + (int)priceFor(0) + " coin | Dmg " + S.mgDamage,
-            "LASER - " + (int)priceFor(1) + " coin | Dmg " + S.laserDamage,
-            "MISSILE / DRONE - " + (int)priceFor(2) + " coin | Dmg " + S.missileDamage
-        };
-        new AlertDialog.Builder(getContext()).setTitle("Pilih Tower - Coin: " + coin).setItems(items, (d,which) -> {
-            float price = priceFor(which);
-            if (coin < price) { Toast.makeText(getContext(), "Coin kurang! Butuh " + (int)price, Toast.LENGTH_SHORT).show(); return; }
-            coin -= price;
-            Tower tw = new Tower(); tw.type = which; tw.level = 1; tw.value = price; tw.damage = damageFor(which); tw.range = 11000; tw.lastShot = 0;
-            towers[idx] = tw; invalidate();
-        }).setNegativeButton("CANCEL", null).show();
+        String[] items={"MACHINE GUN - "+(int)priceFor(0)+" coin | Dmg "+S.mgDamage, "LASER - "+(int)priceFor(1)+" coin | Dmg "+S.laserDamage, "MISSILE / DRONE - "+(int)priceFor(2)+" coin | Dmg "+S.missileDamage};
+        new AlertDialog.Builder(getContext()).setTitle("Pilih Tower - Coin: "+coin).setItems(items,(d,which)->{
+            float price=priceFor(which); if(coin<price){Toast.makeText(getContext(),"Coin kurang! Butuh "+(int)price,Toast.LENGTH_SHORT).show(); return;}
+            coin-=price; Tower tw=new Tower(); tw.type=which; tw.level=1; tw.value=price; tw.damage=damageFor(which); tw.range=11000; tw.lastShot=0; towers[idx]=tw; invalidate();
+        }).setNegativeButton("CANCEL",null).show();
     }
     void showTowerDialog(int idx) {
-        Tower tw = towers[idx]; if (tw == null) return;
-        float up = tw.value * 1.26f, sell = tw.value * 0.78f;
-        String msg = towerName(tw.type) + " Lv." + tw.level + "\nNilai: " + (int)tw.value + "\nDamage: " + (int)tw.damage + " | Range: " + (int)tw.range
-            + "\n\nUPGRADE cost: " + (int)up + " coin -> Damage, Range, Power x1.39\nSELL dapat: " + (int)sell + " coin (78%)";
+        Tower tw=towers[idx]; if(tw==null) return; float up=tw.value*1.26f, sell=tw.value*0.78f;
+        String msg=towerName(tw.type)+" Lv."+tw.level+"\nNilai: "+(int)tw.value+"\nDamage: "+(int)tw.damage+" | Range: "+(int)tw.range+"\n\nUPGRADE cost: "+(int)up+" coin -> Damage, Range, Power x1.39\nSELL dapat: "+(int)sell+" coin (78%)";
         new AlertDialog.Builder(getContext()).setTitle("Tower - Upgrade / Sell").setMessage(msg)
-            .setPositiveButton("UPGRADE (" + (int)up + ")", (d,w) -> {
-                if (coin < up) { Toast.makeText(getContext(), "Coin kurang!", Toast.LENGTH_SHORT).show(); return; }
-                coin -= up; tw.value = tw.value + up; tw.level++; tw.damage *= 1.39f; tw.range *= 1.39f;
-                Toast.makeText(getContext(), "Upgrade! Lv." + tw.level + " Dmg " + (int)tw.damage, Toast.LENGTH_SHORT).show(); invalidate();
-            })
-            .setNeutralButton("SELL (+" + (int)sell + ")", (d,w) -> { coin += (int)sell; towers[idx] = null; Toast.makeText(getContext(), "Didol +" + (int)sell, Toast.LENGTH_SHORT).show(); invalidate(); })
-            .setNegativeButton("CANCEL", null).show();
+            .setPositiveButton("UPGRADE ("+(int)up+")",(d,w)->{ if(coin<up){Toast.makeText(getContext(),"Coin kurang!",Toast.LENGTH_SHORT).show(); return;} coin-=up; tw.value+=up; tw.level++; tw.damage*=1.39f; tw.range*=1.39f; Toast.makeText(getContext(),"Upgrade! Lv."+tw.level+" Dmg "+(int)tw.damage,Toast.LENGTH_SHORT).show(); invalidate(); })
+            .setNeutralButton("SELL (+"+(int)sell+")",(d,w)->{ coin+=(int)sell; towers[idx]=null; Toast.makeText(getContext(),"Didol +"+(int)sell,Toast.LENGTH_SHORT).show(); invalidate(); })
+            .setNegativeButton("CANCEL",null).show();
     }
 
     @Override public boolean onTouchEvent(MotionEvent e) {
-        if (e.getAction() == MotionEvent.ACTION_UP && e.getPointerCount() == 1 && !isZooming) {
-            float tx = e.getX(), ty = e.getY();
-            if (hit(btnQuit, tx, ty)) { showQuitDialog(); return true; }
-            if (hit(btnPause, tx, ty)) { paused = !paused; Toast.makeText(getContext(), paused ? "PAUSED" : "RESUMED", Toast.LENGTH_SHORT).show(); invalidate(); return true; }
-            if (hit(btnSetting, tx, ty)) { showSettingDialog(); return true; }
-            if (hit(btnRestart, tx, ty)) { showRestartDialog(); return true; }
+        if (e.getAction()==MotionEvent.ACTION_UP && e.getPointerCount()==1 && !isZooming) {
+            float tx=e.getX(), ty=e.getY();
+            if (hit(btnQuit,tx,ty)) { showQuitDialog(); return true; }
+            if (hit(btnPause,tx,ty)) { paused=!paused; Toast.makeText(getContext(), paused?"PAUSED":"RESUMED",Toast.LENGTH_SHORT).show(); invalidate(); return true; }
+            if (hit(btnSetting,tx,ty)) { showSettingDialog(); return true; }
+            if (hit(btnRestart,tx,ty)) { showRestartDialog(); return true; }
         }
-        if (e.getPointerCount() == 2) {
-            float dx = e.getX(0)-e.getX(1), dy = e.getY(0)-e.getY(1);
-            float dist = (float) Math.sqrt(dx*dx+dy*dy);
-            if (e.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN) { lastDist = dist; isZooming = true; }
-            else if (e.getActionMasked() == MotionEvent.ACTION_MOVE && lastDist > 0) {
-                zoom *= dist / lastDist;
-                if (zoom < 1.0f) zoom = 1.0f; if (zoom > 4.0f) zoom = 4.0f;
-                lastDist = dist; if (zoom == 1.0f) { offX = 0; offY = 0; } invalidate();
-            }
+        if (e.getPointerCount()==2) {
+            float dx=e.getX(0)-e.getX(1), dy=e.getY(0)-e.getY(1); float dist=(float)Math.sqrt(dx*dx+dy*dy);
+            if (e.getActionMasked()==MotionEvent.ACTION_POINTER_DOWN) { lastDist=dist; isZooming=true; }
+            else if (e.getActionMasked()==MotionEvent.ACTION_MOVE && lastDist>0) { zoom*=dist/lastDist; if(zoom<1.0f) zoom=1.0f; if(zoom>4.0f) zoom=4.0f; lastDist=dist; if(zoom==1.0f){offX=0;offY=0;} invalidate(); }
             return true;
         }
-        if (e.getAction() == MotionEvent.ACTION_DOWN) { lastX = e.getX(); lastY = e.getY(); isZooming = false; }
-        if (e.getAction() == MotionEvent.ACTION_MOVE && !isZooming && zoom > 1.0f) {
-            offX += e.getX()-lastX; offY += e.getY()-lastY; lastX = e.getX(); lastY = e.getY();
-            float maxX = getWidth()*(zoom-1)/2, maxY = getHeight()*(zoom-1)/2;
-            if (offX>maxX) offX=maxX; if (offX<-maxX) offX=-maxX; if (offY>maxY) offY=maxY; if (offY<-maxY) offY=-maxY;
-            return true;
-        }
-        if (e.getAction() == MotionEvent.ACTION_UP && !isZooming) {
-            long now = System.currentTimeMillis();
-            if (now - lastTapTime < 300) { zoom=1.0f; offX=0; offY=0; lastTapTime=0; invalidate(); return true; }
-            lastTapTime = now;
-            float scX = (e.getX()-getWidth()/2-offX)/zoom + getWidth()/2;
-            float scY = (e.getY()-getHeight()/2-offY)/zoom + getHeight()/2;
-            float wx = scX/getWidth()*WORLD_W, wy = scY/getHeight()*WORLD_H;
-            for (int i=0;i<20;i++) {
-                float ddx=wx-slots[i][0], ddy=wy-slots[i][1];
-                if (Math.sqrt(ddx*ddx+ddy*ddy)<4000) {
-                    if (towers[i]==null) showBuildDialog(i); else showTowerDialog(i);
-                    break;
-                }
-            }
+        if (e.getAction()==MotionEvent.ACTION_DOWN) { lastX=e.getX(); lastY=e.getY(); isZooming=false; }
+        if (e.getAction()==MotionEvent.ACTION_MOVE && !isZooming && zoom>1.0f) { offX+=e.getX()-lastX; offY+=e.getY()-lastY; lastX=e.getX(); lastY=e.getY(); float maxX=getWidth()*(zoom-1)/2, maxY=getHeight()*(zoom-1)/2; if(offX>maxX)offX=maxX; if(offX<-maxX)offX=-maxX; if(offY>maxY)offY=maxY; if(offY<-maxY)offY=-maxY; return true; }
+        if (e.getAction()==MotionEvent.ACTION_UP && !isZooming) {
+            long now=System.currentTimeMillis(); if(now-lastTapTime<300){zoom=1.0f;offX=0;offY=0;lastTapTime=0;invalidate();return true;} lastTapTime=now;
+            float scX=(e.getX()-getWidth()/2-offX)/zoom+getWidth()/2; float scY=(e.getY()-getHeight()/2-offY)/zoom+getHeight()/2;
+            float wx=scX/getWidth()*WORLD_W, wy=scY/getHeight()*WORLD_H;
+            for(int i=0;i<20;i++){ float ddx=wx-slots[i][0], ddy=wy-slots[i][1]; if(Math.sqrt(ddx*ddx+ddy*ddy)<4000){ if(towers[i]==null) showBuildDialog(i); else showTowerDialog(i); break; } }
             invalidate();
         }
         return true;
     }
-
     void drawButton(Canvas cv, RectF r, String txt, int col) {
-        p.setColor(col); cv.drawRoundRect(r, 22, 22, p);
-        p.setColor(Color.BLACK); p.setStrokeWidth(4); p.setStyle(Paint.Style.STROKE); cv.drawRoundRect(r, 22, 22, p); p.setStyle(Paint.Style.FILL);
-        p.setColor(Color.WHITE); p.setTextSize(34); p.setFakeBoldText(true);
-        float tw = p.measureText(txt); cv.drawText(txt, r.centerX()-tw/2, r.centerY()+12, p);
+        p.setColor(col); cv.drawRoundRect(r,22,22,p);
+        p.setColor(Color.BLACK); p.setStrokeWidth(4); p.setStyle(Paint.Style.STROKE); cv.drawRoundRect(r,22,22,p); p.setStyle(Paint.Style.FILL);
+        p.setColor(Color.WHITE); p.setTextSize(34); p.setFakeBoldText(true); float tw=p.measureText(txt); cv.drawText(txt, r.centerX()-tw/2, r.centerY()+12, p);
     }
 
     @Override protected void onDraw(Canvas cv) {
-        super.onDraw(cv);
-        int W = getWidth(), H = getHeight();
-        if (W==0||H==0) return;
-
+        super.onDraw(cv); int W=getWidth(), H=getHeight(); if(W==0||H==0) return;
+        long nowMs = System.currentTimeMillis();
         if (!paused) {
-            spawnTimer += 0.016f;
-            int alive = 0; for (Enemy en : enemies) if (!en.dead) alive++;
-            if (wave <= S.waveAmount && spawnTimer > 0.8f && alive < S.enemyPerWave) {
-                spawnTimer = 0; Enemy en = new Enemy(); en.dist = -1000 - alive*1500; en.maxHp = S.enemyBaselineStrength; en.hp = en.maxHp; enemies.add(en);
-            }
-            float step = S.enemyWalkingSpeed * 0.36f;
-            for (Enemy en : enemies) { if (en.dead) continue; en.dist += step; if (en.dist > pathTotalLength()) en.dead = true; }
-            long nowMs = System.currentTimeMillis();
-            float interval = 1000f / Math.max(0.1f, S.towerFiringRate);
-            for (int i = 0; i < 20; i++) {
-                Tower tw = towers[i]; if (tw == null) continue; if (nowMs - tw.lastShot < interval) continue;
-                Enemy target = null; float best = 999999;
-                for (Enemy en : enemies) {
-                    if (en.dead) continue; float[] pos = posOnPath(Math.max(0, en.dist));
-                    float dx = pos[0]-slots[i][0], dy = pos[1]-slots[i][1]; float d = (float)Math.sqrt(dx*dx+dy*dy);
-                    if (d < tw.range && d < best) { best = d; target = en; }
-                }
-                if (target != null) {
-                    tw.lastShot = nowMs; target.hp -= tw.damage;
-                    float[] tp = posOnPath(Math.max(0, target.dist));
-                    Shot s = new Shot(); s.x1 = slots[i][0]; s.y1 = slots[i][1]; s.x2 = tp[0]; s.y2 = tp[1]; s.color = towerColor(tw.type); s.born = nowMs; shots.add(s);
-                    if (target.hp <= 0) { target.dead = true; enemiesKilled++; coin += 20; }
+            spawnTimer+=0.016f; int alive=0; for(Enemy en:enemies) if(!en.dead) alive++;
+            if (wave<=S.waveAmount && spawnTimer>0.8f && alive<S.enemyPerWave) { spawnTimer=0; Enemy en=new Enemy(); en.dist=-1000-alive*1500; en.maxHp=S.enemyBaselineStrength; en.hp=en.maxHp; enemies.add(en); }
+            float step=S.enemyWalkingSpeed*0.36f;
+            for(Enemy en:enemies){ if(en.dead) continue; en.dist+=step; if(en.dist>pathTotalLength()) en.dead=true; }
+            float interval=1000f/Math.max(0.1f,S.towerFiringRate);
+            for(int i=0;i<20;i++){
+                Tower tw=towers[i]; if(tw==null) continue; if(nowMs-tw.lastShot<interval) continue;
+                Enemy target=null; float best=999999;
+                for(Enemy en:enemies){ if(en.dead) continue; float[] pos=posOnPath(Math.max(0,en.dist)); float dx=pos[0]-slots[i][0], dy=pos[1]-slots[i][1]; float d=(float)Math.sqrt(dx*dx+dy*dy); if(d<tw.range && d<best){best=d; target=en;} }
+                if(target==null) continue; tw.lastShot=nowMs; float[] tp=posOnPath(Math.max(0,target.dist));
+                if(tw.type==0){
+                    for(int k=0;k<3;k++){ Bullet b=new Bullet(); b.type=0; b.x=slots[i][0]; b.y=slots[i][1]; float ang=(float)Math.atan2(tp[1]-slots[i][1], tp[0]-slots[i][0]) + (rnd.nextFloat()-0.5f)*0.12f; float sp=28000; b.vx=(float)Math.cos(ang)*sp; b.vy=(float)Math.sin(ang)*sp; b.life=1.2f; b.target=target; bullets.add(b); }
+                    target.hp-=tw.damage*0.4f; if(target.hp<=0 && !target.dead){ target.dead=true; enemiesKilled++; coin+=20; makeBoom(tp[0],tp[1]); }
+                } else if(tw.type==1){
+                    Beam bm=new Beam(); bm.x1=slots[i][0]; bm.y1=slots[i][1]; bm.x2=tp[0]; bm.y2=tp[1]; bm.born=nowMs; beams.add(bm); target.hp-=tw.damage; if(target.hp<=0 && !target.dead){ target.dead=true; enemiesKilled++; coin+=20; makeBoom(tp[0],tp[1]); }
+                } else {
+                    Bullet b=new Bullet(); b.type=2; b.x=slots[i][0]; b.y=slots[i][1]-3000; b.angle=(float)(-Math.PI/2 + (rnd.nextFloat()-0.5f)); b.age=0; b.target=target; b.life=S.missileEndurance; bullets.add(b);
                 }
             }
-            if (wave <= S.waveAmount && alive == 0 && enemies.size() >= S.enemyPerWave) { wave++; enemies.clear(); spawnTimer = 0; }
+            ArrayList<Bullet> keepB=new ArrayList<>();
+            for(Bullet b:bullets){
+                if(b.type==0){
+                    b.x+=b.vx*0.016f; b.y+=b.vy*0.016f; b.life-=0.016f;
+                    if(b.target!=null && !b.target.dead){ float[] tp2=posOnPath(Math.max(0,b.target.dist)); float dx=b.x-tp2[0], dy=b.y-tp2[1]; if(Math.sqrt(dx*dx+dy*dy)<2500){ makeBoom(tp2[0],tp2[1]); continue; } }
+                    if(b.life>0) keepB.add(b);
+                } else {
+                    b.age+=0.016f; b.life-=0.016f;
+                    if(b.target==null || b.target.dead || b.life<=0){ makeBoom(b.x,b.y); continue; }
+                    float[] tp2=posOnPath(Math.max(0,b.target.dist)); float desired=(float)Math.atan2(tp2[1]-b.y, tp2[0]-b.x); if(b.age<0.7f) desired+=1.2f;
+                    float diff=desired-b.angle; while(diff>Math.PI) diff-=Math.PI*2; while(diff<-Math.PI) diff+=Math.PI*2; b.angle+=diff*0.12f;
+                    float sp=S.missileMaxSpeed*130; b.x+=(float)Math.cos(b.angle)*sp*0.016f; b.y+=(float)Math.sin(b.angle)*sp*0.016f;
+                    float dx=b.x-tp2[0], dy=b.y-tp2[1];
+                    if(Math.sqrt(dx*dx+dy*dy)<3000){ b.target.hp-=S.missileDamage; makeBoom(tp2[0],tp2[1]); if(b.target.hp<=0 && !b.target.dead){ b.target.dead=true; enemiesKilled++; coin+=20; makeBoom(tp2[0],tp2[1]); } continue; }
+                    keepB.add(b);
+                }
+            }
+            bullets=keepB;
         }
 
-        cv.save();
-        cv.translate(W/2f+offX, H/2f+offY); cv.scale(zoom, zoom); cv.translate(-W/2f, -H/2f);
-        if (maps[mapId]!=null) cv.drawBitmap(maps[mapId], null, new Rect(0,0,W,H), p);
+        cv.save(); cv.translate(W/2f+offX,H/2f+offY); cv.scale(zoom,zoom); cv.translate(-W/2f,-H/2f);
+        if(maps[mapId]!=null) cv.drawBitmap(maps[mapId],null,new Rect(0,0,W,H),p);
         else { p.setColor(Color.rgb(95,180,70)); cv.drawRect(0,0,W,H,p); }
 
-        for (int i=0;i<20;i++) {
+        // ===== GAMBAR TOWER - NGANGGO ICON ASLI MBAH =====
+        for(int i=0;i<20;i++){
             float cx=sx(slots[i][0]), cy=sy(slots[i][1]); float rad=W*0.042f;
-            if (towers[i]==null) {
-                p.setColor(Color.argb(45,255,255,255)); p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2);
-                cv.drawCircle(cx,cy,rad*0.55f,p); p.setStyle(Paint.Style.FILL);
+            if(towers[i]==null){
+                p.setColor(Color.argb(45,255,255,255)); p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2); cv.drawCircle(cx,cy,rad*0.55f,p); p.setStyle(Paint.Style.FILL);
                 p.setColor(Color.argb(60,255,255,255)); cv.drawCircle(cx,cy,4,p);
             } else {
-                Tower tw = towers[i];
-                p.setColor(Color.argb(90,0,0,0)); cv.drawOval(cx-rad*0.6f,cy+rad*0.4f,cx+rad*0.6f,cy+rad*0.7f,p);
-                p.setColor(towerColor(tw.type)); cv.drawRect(cx-rad*0.38f,cy-rad*0.45f,cx+rad*0.38f,cy+rad*0.35f,p);
-                p.setColor(Color.rgb(40,40,40)); Path a=new Path(); a.moveTo(cx-rad*0.55f,cy-rad*0.45f); a.lineTo(cx,cy-rad*1.05f); a.lineTo(cx+rad*0.55f,cy-rad*0.45f); a.close(); cv.drawPath(a,p);
-                p.setColor(Color.WHITE); p.setTextSize(26); p.setFakeBoldText(true); cv.drawText("Lv"+tw.level, cx-18, cy+rad*1.35f, p);
-                if (tw.type==2) { p.setColor(Color.WHITE); cv.drawCircle(cx+rad*0.7f, cy-rad*0.8f, rad*0.18f, p); }
+                Tower tw=towers[i];
+                // Bayangan
+                p.setColor(Color.argb(90,0,0,0)); cv.drawOval(cx-rad*0.7f,cy+rad*0.6f,cx+rad*0.7f,cy+rad*0.9f,p);
+                int iconIdx = tw.level <= 1 ? 0 : (tw.level == 2 ? 1 : 2);
+                Bitmap icon = towerIcons[tw.type][iconIdx];
+                if (icon != null) {
+                    // Icon 300x300 digambar luwih gede sitik ben ketok jelas, 1.4x
+                    float s = rad*1.4f;
+                    cv.drawBitmap(icon, null, new RectF(cx-s, cy-s*1.1f, cx+s, cy+s*0.9f), p);
+                } else {
+                    p.setColor(towerColor(tw.type)); cv.drawRect(cx-rad*0.38f,cy-rad*0.45f,cx+rad*0.38f,cy+rad*0.35f,p);
+                }
+                // Label Lv neng ngisor icon, ono background ireng ben ketok
+                p.setColor(Color.argb(180,0,0,0)); cv.drawRoundRect(new RectF(cx-32, cy+rad*1.05f, cx+32, cy+rad*1.05f+32),8,8,p);
+                p.setColor(Color.WHITE); p.setTextSize(24); p.setFakeBoldText(true); cv.drawText("Lv"+tw.level, cx-18, cy+rad*1.05f+24, p);
             }
         }
-        long now2 = System.currentTimeMillis();
-        ArrayList<Shot> keep = new ArrayList<>();
-        for (Shot s : shots) {
-            if (now2 - s.born < 180) { keep.add(s); p.setColor(s.color); p.setStrokeWidth(5); p.setStyle(Paint.Style.STROKE); cv.drawLine(sx(s.x1), sy(s.y1), sx(s.x2), sy(s.y2), p); p.setStyle(Paint.Style.FILL); }
-        }
-        shots = keep;
-        float r = 11.2f;
-        for (Enemy en : enemies) {
-            if (en.dead) continue; float[] pos = posOnPath(Math.max(0, en.dist)); float mx = sx(pos[0]), my = sy(pos[1]);
-            p.setColor(Color.argb(60,0,0,0)); cv.drawOval(mx-r*1.1f,my+r*0.9f,mx+r*1.1f,my+r*1.4f,p);
-            p.setColor(Color.rgb(200,60,60)); cv.drawCircle(mx,my,r,p);
-            p.setColor(Color.WHITE); cv.drawCircle(mx-r*0.32f,my-r*0.15f,r*0.25f,p); cv.drawCircle(mx+r*0.32f,my-r*0.15f,r*0.25f,p);
-            p.setColor(Color.BLACK); cv.drawCircle(mx-r*0.32f,my-r*0.15f,r*0.10f,p); cv.drawCircle(mx+r*0.32f,my-r*0.15f,r*0.10f,p);
-            p.setColor(Color.BLACK); cv.drawRect(mx-18,my-r-14,mx+18,my-r-8,p);
-            p.setColor(Color.GREEN); cv.drawRect(mx-18,my-r-14,mx-18+36*(en.hp/en.maxHp),my-r-8,p);
-        }
+
+        ArrayList<Beam> keepBeam=new ArrayList<>();
+        for(Beam bm:beams){ if(nowMs-bm.born<160){ keepBeam.add(bm); float x1=sx(bm.x1), y1=sy(bm.y1), x2=sx(bm.x2), y2=sy(bm.y2); p.setColor(Color.argb(60,150,255,0)); p.setStrokeWidth(22); p.setStyle(Paint.Style.STROKE); cv.drawLine(x1,y1,x2,y2,p); p.setColor(Color.rgb(200,255,60)); p.setStrokeWidth(10); cv.drawLine(x1,y1,x2,y2,p); p.setColor(Color.WHITE); p.setStrokeWidth(3); cv.drawLine(x1,y1,x2,y2,p); p.setStyle(Paint.Style.FILL); p.setColor(Color.rgb(200,255,60)); cv.drawCircle(x2,y2,14,p); p.setColor(Color.WHITE); cv.drawCircle(x2,y2,6,p); } }
+        beams=keepBeam;
+        for(Bullet b:bullets){ float bx=sx(b.x), by=sy(b.y); if(b.type==0){ p.setColor(Color.rgb(255,220,0)); cv.drawCircle(bx,by,5,p); p.setColor(Color.WHITE); cv.drawCircle(bx,by,2,p); } else { float ang=b.angle; float dx=(float)Math.cos(ang), dy=(float)Math.sin(ang); p.setColor(Color.rgb(255,150,0)); cv.drawCircle(bx-dx*22, by-dy*22, 9, p); p.setColor(Color.YELLOW); cv.drawCircle(bx-dx*22, by-dy*22, 4, p); p.setColor(Color.rgb(220,220,220)); p.setStrokeWidth(10); p.setStyle(Paint.Style.STROKE); cv.drawLine(bx-dx*18, by-dy*18, bx+dx*18, by+dy*18, p); p.setStyle(Paint.Style.FILL); p.setColor(Color.rgb(255,50,50)); cv.drawCircle(bx+dx*18, by+dy*18, 6, p); } }
+        ArrayList<Boom> keepBoom=new ArrayList<>();
+        for(Boom bo:booms){ long age=nowMs-bo.born; if(age<500){ keepBoom.add(bo); float prog=age/500f; float bx=sx(bo.x), by=sy(bo.y); p.setColor(Color.argb((int)(200*(1-prog)),255,200,0)); cv.drawCircle(bx,by, 20+prog*70,p); p.setColor(Color.argb((int)(180*(1-prog)),255,120,0)); cv.drawCircle(bx,by, 12+prog*50,p); for(float[] pt:bo.parts){ float px=bx + sx(pt[0]*prog*0.016f*8) - sx(0); float py=by + sy(pt[1]*prog*0.016f*8) - sy(0); p.setColor(pt[2]); p.setAlpha((int)(255*(1-prog))); cv.drawCircle(px,py, pt[3]/300*(1-prog)+3, p); p.setAlpha(255); } if(prog<0.3f){ p.setColor(Color.WHITE); p.setTextSize(30); p.setFakeBoldText(true); cv.drawText("KABOOM!", bx-45, by-50, p); } } }
+        booms=keepBoom;
+
+        float r=11.2f;
+        for(Enemy en:enemies){ if(en.dead) continue; float[] pos=posOnPath(Math.max(0,en.dist)); float mx=sx(pos[0]), my=sy(pos[1]); p.setColor(Color.argb(60,0,0,0)); cv.drawOval(mx-r*1.1f,my+r*0.9f,mx+r*1.1f,my+r*1.4f,p); p.setColor(Color.rgb(200,60,60)); cv.drawCircle(mx,my,r,p); p.setColor(Color.WHITE); cv.drawCircle(mx-r*0.32f,my-r*0.15f,r*0.25f,p); cv.drawCircle(mx+r*0.32f,my-r*0.15f,r*0.25f,p); p.setColor(Color.BLACK); cv.drawCircle(mx-r*0.32f,my-r*0.15f,r*0.10f,p); cv.drawCircle(mx+r*0.32f,my-r*0.15f,r*0.10f,p); p.setColor(Color.BLACK); cv.drawRect(mx-18,my-r-14,mx+18,my-r-8,p); p.setColor(Color.GREEN); cv.drawRect(mx-18,my-r-14,mx-18+36*(en.hp/en.maxHp),my-r-8,p); }
         cv.restore();
 
-        // ===== HUD + BUTTON NDUWUR - PASTI KETOK =====
         p.setColor(Color.argb(220,0,0,0)); cv.drawRoundRect(new RectF(15,15,W-15,95),20,20,p);
-        p.setColor(Color.WHITE); p.setTextSize(32); p.setFakeBoldText(true);
-        cv.drawText(mapName()+" | Coin: "+coin+" | Wave "+wave+"/"+S.waveAmount+" | Kill: "+enemiesKilled, 30, 58, p);
-        if (paused) { p.setColor(Color.YELLOW); p.setTextSize(46); cv.drawText("PAUSED - Pencet RESUME", W/2f-220, H/2f, p); }
-
-        float bw = (W-60)/4f, by = 110, bh = 90;
-        btnQuit = new RectF(15, by, 15+bw, by+bh);
-        btnPause = new RectF(25+bw, by, 25+2*bw, by+bh);
-        btnSetting = new RectF(35+2*bw, by, 35+3*bw, by+bh);
-        btnRestart = new RectF(45+3*bw, by, 45+4*bw, by+bh);
-        drawButton(cv, btnQuit, "QUIT", Color.rgb(180,40,40));
-        drawButton(cv, btnPause, paused ? "RESUME" : "PAUSE", Color.rgb(220,160,0));
-        drawButton(cv, btnSetting, "SETTING", Color.rgb(60,100,200));
-        drawButton(cv, btnRestart, "RESTART", Color.rgb(40,160,80));
-
-        p.setColor(Color.argb(150,0,0,0)); cv.drawRoundRect(new RectF(15, 215, W-15, 250),12,12,p);
-        p.setColor(Color.WHITE); p.setTextSize(24); cv.drawText("Cubit=Zoom | Geser=Pan | Tap slot kosong=Build | Tap tower=Upgrade/Sell", 25, 240, p);
-
+        p.setColor(Color.WHITE); p.setTextSize(32); p.setFakeBoldText(true); cv.drawText(mapName()+" | Coin: "+coin+" | Wave "+wave+"/"+S.waveAmount+" | Kill: "+enemiesKilled,30,58,p);
+        if(paused){ p.setColor(Color.YELLOW); p.setTextSize(46); cv.drawText("PAUSED - Pencet RESUME",W/2f-220,H/2f,p); }
+        float bw=(W-60)/4f, by=110, bh=90;
+        btnQuit=new RectF(15,by,15+bw,by+bh); btnPause=new RectF(25+bw,by,25+2*bw,by+bh); btnSetting=new RectF(35+2*bw,by,35+3*bw,by+bh); btnRestart=new RectF(45+3*bw,by,45+4*bw,by+bh);
+        drawButton(cv,btnQuit,"QUIT",Color.rgb(180,40,40)); drawButton(cv,btnPause,paused?"RESUME":"PAUSE",Color.rgb(220,160,0)); drawButton(cv,btnSetting,"SETTING",Color.rgb(60,100,200)); drawButton(cv,btnRestart,"RESTART",Color.rgb(40,160,80));
+        p.setColor(Color.argb(150,0,0,0)); cv.drawRoundRect(new RectF(15,215,W-15,250),12,12,p); p.setColor(Color.WHITE); p.setTextSize(24); cv.drawText("Cubit=Zoom | Geser=Pan | Tap slot=Build | Tap tower=Upgrade/Sell",25,240,p);
         postInvalidateDelayed(16);
     }
 }
