@@ -192,4 +192,37 @@ public class GameView extends View {
                 cv.drawRect(cx-rad*0.38f,cy-rad*0.45f,cx+rad*0.38f,cy+rad*0.35f,p);
                 p.setColor(Color.rgb(200,50,50));
                 Path a=new Path();
-                a.moveTo(cx-rad*0
+                a.moveTo(cx-rad*0.55f,cy-rad*0.45f); a.lineTo(cx,cy-rad*1.05f); a.lineTo(cx+rad*0.55f,cy-rad*0.45f); a.close();
+                cv.drawPath(a,p);
+                p.setColor(Color.rgb(255,220,80));
+                cv.drawCircle(cx,cy-rad*0.05f,rad*0.12f,p);
+            }
+        }
+
+        // MUSUH - CILIK 35% + ALON 40%
+        enemyDist += enemySpeed;
+        if (enemyDist > pathTotalLength()) { pickNewMap(); }
+        float[] pos = posOnPath(enemyDist);
+        float mx = sx(pos[0]), my = sy(pos[1]);
+        float r = enemyR;
+        p.setColor(Color.argb(60,0,0,0));
+        cv.drawOval(mx-r*1.1f,my+r*0.9f,mx+r*1.1f,my+r*1.4f,p);
+        p.setColor(Color.rgb(200,60,60));
+        cv.drawCircle(mx,my,r,p);
+        p.setColor(Color.WHITE);
+        cv.drawCircle(mx-r*0.32f,my-r*0.15f,r*0.25f,p);
+        cv.drawCircle(mx+r*0.32f,my-r*0.15f,r*0.25f,p);
+        p.setColor(Color.BLACK);
+        cv.drawCircle(mx-r*0.32f,my-r*0.15f,r*0.10f,p);
+        cv.drawCircle(mx+r*0.32f,my-r*0.15f,r*0.10f,p);
+
+        cv.restore();
+
+        p.setColor(Color.argb(170,0,0,0));
+        cv.drawRoundRect(new RectF(15,15,720,85),20,20,p);
+        p.setColor(Color.WHITE); p.setTextSize(34); p.setFakeBoldText(true);
+        cv.drawText(mapName()+" - Cubit=Zoom | Geser=Pan | Tap2x=Reset",30,62,p);
+
+        postInvalidateDelayed(16);
+    }
+}
