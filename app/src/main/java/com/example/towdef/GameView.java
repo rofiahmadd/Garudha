@@ -137,4 +137,122 @@ public class GameView extends View {
             lastX = e.getX();
             lastY = e.getY();
             float maxX = getWidth() * (zoom - 1) / 2;
-            float maxY = getHeight() * (zoom - 
+            float maxY = getHeight() * (zoom - 1) / 2;
+            if (offX > maxX) offX = maxX;
+            if (offX < -maxX) offX = -maxX;
+            if (offY > maxY) offY = maxY;
+            if (offY < -maxY) offY = -maxY;
+            return true;
+        }
+
+        // --- TAP: TOWER / DOUBLE TAP: RESET ZOOM ---
+        if (e.getAction() == MotionEvent.ACTION_UP && !isZooming) {
+            long now = System.currentTimeMillis();
+            if (now - lastTapTime < 300) {
+                zoom = 1.0f; offX = 0; offY = 0;
+                lastTapTime = 0;
+                invalidate();
+                return true;
+            }
+            lastTapTime = now;
+
+            // Konversi layar -> dunia, ben tap e pas meskipun lagi zoom
+            float scX = (e.getX() - getWidth() / 2 - offX) / zoom + getWidth() / 2;
+            float scY = (e.getY() - getHeight() / 2 - offY) / zoom + getHeight() / 2;
+            float wx = scX / getWidth() * WORLD_W;
+            float wy = scY / getHeight() * WORLD_H;
+
+            for (int i = 0; i < 20; i++) {
+                float ddx = wx - slots[i][0];
+                float ddy = wy - slots[i][1];
+                if (Math.sqrt(ddx * ddx + ddy * ddy) < 4000) {
+                    slotIsi[i] = !slotIsi[i];
+                    break;
+                }
+            }
+            invalidate();
+        }
+        return true;
+    }
+
+    // ===== GAMBAR =====
+    @Override protected void onDraw(Canvas cv) {
+        super.onDraw(cv);
+        int W = getWidth();
+        int H = getHeight();
+        if (W == 0 || H == 0) return;
+
+        // --- ZOOM + PAN ---
+        cv.save();
+        cv.translate(W / 2f + offX, H / 2f + offY);
+        cv.scale(zoom, zoom);
+        cv.translate(-W / 2f, -H / 2f);
+
+        // 1. BACKGROUND - gambar artwork asli 4 map
+        if (maps[mapId] != null) {
+            cv.drawBitmap(maps[mapId], null, new Rect(0, 0, W, H), p);
+        } else {
+            p.setColor(Color.rgb(95, 180, 70));
+            cv.drawRect(0, 0, W, H, p);
+        }
+
+        // 2. 20 SLOT TOWER
+        for (int i = 0; i < 20; i++) {
+            float cx = sx(slots[i][0]);
+            float cy = sy(slots[i][1]);
+            float rad = W * 0.042f;
+            p.setColor(Color.argb(60, 0, 0, 0));
+            cv.drawOval(cx - rad, cy + rad * 0.5f, cx + rad, cy + rad * 0.9f, p);
+            p.setColor(Color.rgb(170, 170, 175));
+            cv.drawCircle(cx, cy, rad, p);
+            p.setColor(Color.rgb(195, 195, 200));
+            cv.drawCircle(cx, cy, rad * 0.68f, p);
+            p.setColor(Color.rgb(120, 120, 125));
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(3);
+            cv.drawCircle(cx, cy, rad * 0.5f, p);
+            p.setStyle(Paint.Style.FILL);
+            if (slotIsi[i]) {
+                p.setColor(Color.rgb(40, 100, 220));
+                cv.drawRect(cx - rad * 0.4f, cy - rad * 0.6f, cx + rad * 0.4f, cy + rad * 0.3f, p);
+                p.setColor(Color.rgb(180, 30, 30));
+                Path a = new Path();
+                a.moveTo(cx - rad * 0.55f, cy - rad * 0.6f);
+                a.lineTo(cx, cy - rad * 1.15f);
+                a.lineTo(cx + rad * 0.55f, cy - rad * 0.6f);
+                a.close();
+                cv.drawPath(a, p);
+            }
+        }
+
+        // 3. MUSUH - mlaku ngetutno jalur map sing kepilih
+        ex += enemySpeed;
+        if (ex > WORLD_W + 3000) {
+            pickNewMap(); // musuh tekan finish = ganti map anyar
+        }
+        float mx = sx(ex);
+        float my = sy(pathY(Math.max(0, ex)));
+        p.setColor(Color.argb(60, 0, 0, 0));
+        cv.drawOval(mx - 35, my + 30, mx + 35, my + 45, p);
+        p.setColor(Color.rgb(200, 60, 60));
+        cv.drawCircle(mx, my, 32, p);
+        p.setColor(Color.WHITE);
+        cv.drawCircle(mx - 10, my - 5, 8, p);
+        cv.drawCircle(mx + 10, my - 5, 8, p);
+        p.setColor(Color.BLACK);
+        cv.drawCircle(mx - 10, my - 5, 3, p);
+        cv.drawCircle(mx + 10, my - 5, 3, p);
+
+        cv.restore();
+
+        // 4. HUD - tetep ora melu zoom
+        p.setColor(Color.argb(170, 0, 0, 0));
+        cv.drawRoundRect(new RectF(15, 15, 720, 85), 20, 20, p);
+        p.setColor(Color.WHITE);
+        p.setTextSize(34);
+        p.setFakeBoldText(true);
+        cv.drawText(mapName() + " - Cubit=Zoom | Geser=Pan | Tap2x=Reset", 30, 62, p);
+
+        postInvalidateDelayed(16);
+    }
+}
