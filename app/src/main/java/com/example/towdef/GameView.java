@@ -8,9 +8,11 @@ import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
-import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.media.AudioFormat;
+import android.media.AudioManager;
+import android.media.AudioTrack;
 import android.text.InputType;
 import android.view.MotionEvent;
 import android.view.View;
@@ -38,6 +40,76 @@ public class GameView extends View {
         public static int playerInitialCoin = 700;
     }
 
+    // ===== SUARA - GENERATOR INTERNAL, ORA PERLU FILE MP3 =====
+    // Volume: Kaboom 45%, Laser 35%, MG 35%, Missile 34%
+    static class SoundFX {
+        void playKaboom() { playNoise(0.45f, 350, 90); }
+        void playLaser() { playSweep(0.35f, 1400, 250, 110); }
+        void playMG() { playBurst(0.35f, 3); }
+        void playMissile() { playWhirr(0.34f, 600); }
+        void playNoise(float vol, int ms, int freqBase) {
+            new Thread(() -> {
+                try {
+                    int sr = 22050, n = sr * ms / 1000;
+                    short[] buf = new short[n];
+                    Random r = new Random();
+                    for (int i = 0; i < n; i++) {
+                        float decay = 1f - (float) i / n;
+                        buf[i] = (short) ((r.nextFloat() * 2 - 1) * 16000 * vol * decay);
+                    }
+                    AudioTrack t = new AudioTrack(AudioManager.STREAM_MUSIC, sr, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT, buf.length * 2, AudioTrack.MODE_STATIC);
+                    t.write(buf, 0, buf.length); t.play();
+                    Thread.sleep(ms + 20); t.release();
+                } catch (Exception e) { }
+            }).start();
+        }
+        void playSweep(float vol, int f1, int f2, int ms) {
+            new Thread(() -> {
+                try {
+                    int sr = 22050, n = sr * ms / 1000;
+                    short[] buf = new short[n];
+                    for (int i = 0; i < n; i++) {
+                        float t = (float) i / n;
+                        float f = f1 + (f2 - f1) * t;
+                        buf[i] = (short) (Math.sin(2 * Math.PI * f * i / sr) * 14000 * vol * (1 - t));
+                    }
+                    AudioTrack at = new AudioTrack(AudioManager.STREAM_MUSIC, sr, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT, buf.length * 2, AudioTrack.MODE_STATIC);
+                    at.write(buf, 0, buf.length); at.play(); Thread.sleep(ms + 20); at.release();
+                } catch (Exception e) { }
+            }).start();
+        }
+        void playBurst(float vol, int shots) {
+            new Thread(() -> {
+                try {
+                    for (int s = 0; s < shots; s++) {
+                        int sr = 22050, n = sr * 60 / 1000;
+                        short[] buf = new short[n];
+                        Random r = new Random();
+                        for (int i = 0; i < n; i++) buf[i] = (short) ((r.nextFloat() * 2 - 1) * 13000 * vol * (1f - (float) i / n));
+                        AudioTrack at = new AudioTrack(AudioManager.STREAM_MUSIC, sr, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT, buf.length * 2, AudioTrack.MODE_STATIC);
+                        at.write(buf, 0, buf.length); at.play(); Thread.sleep(70); at.release();
+                    }
+                } catch (Exception e) { }
+            }).start();
+        }
+        void playWhirr(float vol, int ms) {
+            new Thread(() -> {
+                try {
+                    int sr = 22050, n = sr * ms / 1000;
+                    short[] buf = new short[n];
+                    for (int i = 0; i < n; i++) {
+                        float t = (float) i / n;
+                        float f = 180 + (float) Math.sin(t * Math.PI * 4) * 120 + t * 220;
+                        buf[i] = (short) (Math.sin(2 * Math.PI * f * i / sr) * 12000 * vol * (1 - t * 0.5f));
+                    }
+                    AudioTrack at = new AudioTrack(AudioManager.STREAM_MUSIC, sr, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT, buf.length * 2, AudioTrack.MODE_STATIC);
+                    at.write(buf, 0, buf.length); at.play(); Thread.sleep(ms + 20); at.release();
+                } catch (Exception e) { }
+            }).start();
+        }
+    }
+    SoundFX sfx = new SoundFX();
+
     float WORLD_W = 70000, WORLD_H = 43000;
     Bitmap[] maps = new Bitmap[4];
     Bitmap[][] towerIcons = new Bitmap[3][3];
@@ -47,11 +119,20 @@ public class GameView extends View {
     boolean isZooming = false;
     long lastTapTime = 0;
     boolean paused = false;
+    boolean gameOver = false;
+    boolean gameOverShown = false;
     int coin = S.playerInitialCoin;
     int wave = 1;
     int enemiesKilled = 0;
+    int lives = 20;
+    int escaped = 0;
 
-    static class Enemy { float dist; float hp; float maxHp; boolean dead; }
+    // ===== BUTTON AUTO-HIDE =====
+    long lastInteract = System.currentTimeMillis();
+    boolean buttonsVisible = true;
+    RectF btnDot;
+
+    static class Enemy { float dist; float hp; float maxHp; boolean dead; float phase; float wobbleAmp; }
     ArrayList<Enemy> enemies = new ArrayList<>();
     float spawnTimer = 0;
     static class Tower { int type; int level; float value; float damage; float range; long lastShot; }
@@ -60,7 +141,7 @@ public class GameView extends View {
     ArrayList<Bullet> bullets = new ArrayList<>();
     static class Beam { float x1, y1, x2, y2; long born; }
     ArrayList<Beam> beams = new ArrayList<>();
-    static class Boom { float x, y; long born; ArrayList<float[]> parts = new ArrayList<>(); }
+    static class Boom { float x, y; long born; ArrayList<float[]> parts = new ArrayList<>(); ArrayList<float[]> bubbles = new ArrayList<>(); }
     ArrayList<Boom> booms = new ArrayList<>();
 
     float[][] slots = {
@@ -117,7 +198,9 @@ public class GameView extends View {
         enemies.clear(); bullets.clear(); beams.clear(); booms.clear();
         for (int i = 0; i < 20; i++) towers[i] = null;
         coin = S.playerInitialCoin; wave = 1; enemiesKilled = 0; spawnTimer = 0;
+        lives = 20; escaped = 0; gameOver = false; gameOverShown = false;
         zoom = 1.0f; offX = 0; offY = 0; paused = false;
+        lastInteract = System.currentTimeMillis(); buttonsVisible = true;
     }
     public void restartGame() { pickNewMap(); invalidate(); }
     float sx(float wx) { return wx / WORLD_W * getWidth(); }
@@ -133,12 +216,24 @@ public class GameView extends View {
             float seg = (float) Math.sqrt((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1));
             if (remain <= seg) {
                 float t = seg == 0 ? 0 : remain / seg;
-                return new float[]{ x1 + (x2 - x1) * t, y1 + (y2 - y1) * t };
+                return new float[]{ x1 + (x2 - x1) * t, y1 + (y2 - y1) * t, x2 - x1, y2 - y1 };
             }
             remain -= seg;
         }
         float[] last = path[path.length - 1];
-        return new float[]{ last[0], last[1] };
+        return new float[]{ last[0], last[1], 1, 0 };
+    }
+
+    // Posisi enemy + LOITER / MANUVERING - goyang tegak lurus jalur
+    float[] posEnemy(Enemy en) {
+        float[] base = posOnPath(Math.max(0, en.dist));
+        float dx = base[2], dy = base[3];
+        float len = (float) Math.sqrt(dx * dx + dy * dy);
+        if (len == 0) len = 1;
+        float nx = -dy / len, ny = dx / len;
+        float wob = (float) Math.sin(en.dist * 0.00045f + en.phase) * en.wobbleAmp
+                  + (float) Math.sin(en.dist * 0.0011f + en.phase * 2) * en.wobbleAmp * 0.4f;
+        return new float[]{ base[0] + nx * wob, base[1] + ny * wob };
     }
 
     float pathTotalLength() {
@@ -164,7 +259,23 @@ public class GameView extends View {
             else col = Color.rgb(150, 150, 150);
             b.parts.add(new float[]{ (float) Math.cos(ang) * sp, (float) Math.sin(ang) * sp, col, 800 + rnd.nextFloat() * 1400 });
         }
+        // Gelembung bubbly
+        for (int i = 0; i < 18; i++) {
+            float ang = (float) (Math.random() * Math.PI * 2);
+            float d = rnd.nextFloat() * 3200;
+            b.bubbles.add(new float[]{ (float) Math.cos(ang) * d, (float) Math.sin(ang) * d, 600 + rnd.nextFloat() * 1400, rnd.nextFloat() * 6.28f });
+        }
         booms.add(b);
+        sfx.playKaboom();
+    }
+
+    void showGameOver() {
+        if (gameOverShown) return;
+        gameOverShown = true;
+        new AlertDialog.Builder(getContext()).setTitle("GAME OVER").setMessage("20 musuh lolos! Kamu kalah.\nKill: " + enemiesKilled + "\nMain lagi?")
+            .setCancelable(false)
+            .setPositiveButton("MAIN LAGI", (d, w) -> restartGame())
+            .setNegativeButton("QUIT", (d, w) -> ((Activity) getContext()).finish()).show();
     }
 
     RectF btnQuit, btnPause, btnSetting, btnRestart;
@@ -175,20 +286,16 @@ public class GameView extends View {
             .setPositiveButton("YES", (d, w) -> ((Activity) getContext()).finish())
             .setNegativeButton("NO", null).show();
     }
-
     void showRestartDialog() {
         new AlertDialog.Builder(getContext()).setTitle("RESTART GAME?").setMessage("Yakin restart? Coin + tower balek awal.")
             .setPositiveButton("SURE", (d, w) -> restartGame())
             .setNegativeButton("CANCEL", null).show();
     }
-
     void showSettingDialog() {
         Context ctx = getContext();
         android.widget.ScrollView scroll = new android.widget.ScrollView(ctx);
         LinearLayout lay = new LinearLayout(ctx);
-        lay.setOrientation(LinearLayout.VERTICAL);
-        lay.setPadding(40, 20, 40, 20);
-        scroll.addView(lay);
+        lay.setOrientation(LinearLayout.VERTICAL); lay.setPadding(40, 20, 40, 20); scroll.addView(lay);
         EditText e1 = addField(lay, "Basic Tower Price", String.valueOf(S.basicTowerPrice));
         EditText e2 = addField(lay, "Enemy baseline strength (HP)", String.valueOf(S.enemyBaselineStrength));
         EditText e3 = addField(lay, "Machine Gun Damage", String.valueOf(S.mgDamage));
@@ -221,18 +328,12 @@ public class GameView extends View {
             })
             .setNegativeButton("CANCEL", null).show();
     }
-
     EditText addField(LinearLayout lay, String label, String val) {
-        TextView t = new TextView(getContext());
-        t.setText(label);
-        lay.addView(t);
-        EditText e = new EditText(getContext());
-        e.setText(val);
+        TextView t = new TextView(getContext()); t.setText(label); lay.addView(t);
+        EditText e = new EditText(getContext()); e.setText(val);
         e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        lay.addView(e);
-        return e;
+        lay.addView(e); return e;
     }
-
     void showBuildDialog(int idx) {
         String[] items = {
             "MACHINE GUN - " + (int) priceFor(0) + " coin | Dmg " + S.mgDamage,
@@ -245,14 +346,11 @@ public class GameView extends View {
             coin -= price;
             Tower tw = new Tower();
             tw.type = which; tw.level = 1; tw.value = price; tw.damage = damageFor(which); tw.range = 11000; tw.lastShot = 0;
-            towers[idx] = tw;
-            invalidate();
+            towers[idx] = tw; invalidate();
         }).setNegativeButton("CANCEL", null).show();
     }
-
     void showTowerDialog(int idx) {
-        Tower tw = towers[idx];
-        if (tw == null) return;
+        Tower tw = towers[idx]; if (tw == null) return;
         float up = tw.value * 1.26f, sell = tw.value * 0.78f;
         String msg = towerName(tw.type) + " Lv." + tw.level + "\nNilai: " + (int) tw.value + "\nDamage: " + (int) tw.damage + " | Range: " + (int) tw.range
             + "\n\nUPGRADE cost: " + (int) up + " coin -> Damage, Range, Power x1.39\nSELL dapat: " + (int) sell + " coin (78%)";
@@ -260,24 +358,25 @@ public class GameView extends View {
             .setPositiveButton("UPGRADE (" + (int) up + ")", (d, w) -> {
                 if (coin < up) { Toast.makeText(getContext(), "Coin kurang!", Toast.LENGTH_SHORT).show(); return; }
                 coin -= up; tw.value += up; tw.level++; tw.damage *= 1.39f; tw.range *= 1.39f;
-                Toast.makeText(getContext(), "Upgrade! Lv." + tw.level + " Dmg " + (int) tw.damage, Toast.LENGTH_SHORT).show();
-                invalidate();
+                Toast.makeText(getContext(), "Upgrade! Lv." + tw.level + " Dmg " + (int) tw.damage, Toast.LENGTH_SHORT).show(); invalidate();
             })
-            .setNeutralButton("SELL (+" + (int) sell + ")", (d, w) -> {
-                coin += (int) sell; towers[idx] = null;
-                Toast.makeText(getContext(), "Didol +" + (int) sell, Toast.LENGTH_SHORT).show();
-                invalidate();
-            })
+            .setNeutralButton("SELL (+" + (int) sell + ")", (d, w) -> { coin += (int) sell; towers[idx] = null; Toast.makeText(getContext(), "Didol +" + (int) sell, Toast.LENGTH_SHORT).show(); invalidate(); })
             .setNegativeButton("CANCEL", null).show();
     }
 
     @Override public boolean onTouchEvent(MotionEvent e) {
+        lastInteract = System.currentTimeMillis();
+        if (!buttonsVisible) buttonsVisible = true;
         if (e.getAction() == MotionEvent.ACTION_UP && e.getPointerCount() == 1 && !isZooming) {
             float tx = e.getX(), ty = e.getY();
-            if (hit(btnQuit, tx, ty)) { showQuitDialog(); return true; }
-            if (hit(btnPause, tx, ty)) { paused = !paused; Toast.makeText(getContext(), paused ? "PAUSED" : "RESUMED", Toast.LENGTH_SHORT).show(); invalidate(); return true; }
-            if (hit(btnSetting, tx, ty)) { showSettingDialog(); return true; }
-            if (hit(btnRestart, tx, ty)) { showRestartDialog(); return true; }
+            if (!buttonsVisible) { invalidate(); return true; }
+            if (hit(btnDot, tx, ty)) { buttonsVisible = true; invalidate(); return true; }
+            if (buttonsVisible) {
+                if (hit(btnQuit, tx, ty)) { showQuitDialog(); return true; }
+                if (hit(btnPause, tx, ty)) { paused = !paused; Toast.makeText(getContext(), paused ? "PAUSED" : "RESUMED", Toast.LENGTH_SHORT).show(); invalidate(); return true; }
+                if (hit(btnSetting, tx, ty)) { showSettingDialog(); return true; }
+                if (hit(btnRestart, tx, ty)) { showRestartDialog(); return true; }
+            }
         }
         if (e.getPointerCount() == 2) {
             float dx = e.getX(0) - e.getX(1), dy = e.getY(0) - e.getY(1);
@@ -303,6 +402,8 @@ public class GameView extends View {
         }
         if (e.getAction() == MotionEvent.ACTION_UP && !isZooming) {
             long now = System.currentTimeMillis();
+            // Tap dot biru = munculno button maneh - cek disik
+            if (!buttonsVisible && hit(btnDot, e.getX(), e.getY())) { buttonsVisible = true; lastInteract = now; invalidate(); return true; }
             if (now - lastTapTime < 300) { zoom = 1.0f; offX = 0; offY = 0; lastTapTime = 0; invalidate(); return true; }
             lastTapTime = now;
             float scX = (e.getX() - getWidth() / 2 - offX) / zoom + getWidth() / 2;
@@ -321,11 +422,10 @@ public class GameView extends View {
     }
 
     void drawButton(Canvas cv, RectF r, String txt, int col) {
-        p.setColor(col);
-        cv.drawRoundRect(r, 22, 22, p);
+        p.setAlpha(255);
+        p.setColor(col); cv.drawRoundRect(r, 22, 22, p);
         p.setColor(Color.BLACK); p.setStrokeWidth(4); p.setStyle(Paint.Style.STROKE);
-        cv.drawRoundRect(r, 22, 22, p);
-        p.setStyle(Paint.Style.FILL);
+        cv.drawRoundRect(r, 22, 22, p); p.setStyle(Paint.Style.FILL);
         p.setColor(Color.WHITE); p.setTextSize(34); p.setFakeBoldText(true);
         float tw = p.measureText(txt);
         cv.drawText(txt, r.centerX() - tw / 2, r.centerY() + 12, p);
@@ -336,8 +436,11 @@ public class GameView extends View {
         int W = getWidth(), H = getHeight();
         if (W == 0 || H == 0) return;
         long nowMs = System.currentTimeMillis();
+        // Auto-hide 4 detik
+        if (buttonsVisible && nowMs - lastInteract > 4000) buttonsVisible = false;
+        if (gameOver) { showGameOver(); }
 
-        if (!paused) {
+        if (!paused && !gameOver) {
             spawnTimer += 0.016f;
             int alive = 0;
             for (Enemy en : enemies) if (!en.dead) alive++;
@@ -346,31 +449,35 @@ public class GameView extends View {
                 Enemy en = new Enemy();
                 en.dist = -1000 - alive * 1500;
                 en.maxHp = S.enemyBaselineStrength; en.hp = en.maxHp;
+                en.phase = rnd.nextFloat() * 6.28f; en.wobbleAmp = 800 + rnd.nextFloat() * 1200;
                 enemies.add(en);
             }
             float step = S.enemyWalkingSpeed * 0.36f;
             for (Enemy en : enemies) {
                 if (en.dead) continue;
                 en.dist += step;
-                if (en.dist > pathTotalLength()) en.dead = true;
+                if (en.dist > pathTotalLength()) {
+                    en.dead = true; escaped++; lives--;
+                    if (lives <= 0) { lives = 0; gameOver = true; }
+                }
             }
             float interval = 1000f / Math.max(0.1f, S.towerFiringRate);
             for (int i = 0; i < 20; i++) {
-                Tower tw = towers[i];
-                if (tw == null) continue;
+                Tower tw = towers[i]; if (tw == null) continue;
                 if (nowMs - tw.lastShot < interval) continue;
                 Enemy target = null; float best = 999999;
                 for (Enemy en : enemies) {
                     if (en.dead) continue;
-                    float[] pos = posOnPath(Math.max(0, en.dist));
+                    float[] pos = posEnemy(en);
                     float dx = pos[0] - slots[i][0], dy = pos[1] - slots[i][1];
                     float d = (float) Math.sqrt(dx * dx + dy * dy);
                     if (d < tw.range && d < best) { best = d; target = en; }
                 }
                 if (target == null) continue;
                 tw.lastShot = nowMs;
-                float[] tp = posOnPath(Math.max(0, target.dist));
+                float[] tp = posEnemy(target);
                 if (tw.type == 0) {
+                    sfx.playMG();
                     for (int k = 0; k < 3; k++) {
                         Bullet b = new Bullet();
                         b.type = 0; b.x = slots[i][0]; b.y = slots[i][1];
@@ -382,12 +489,14 @@ public class GameView extends View {
                     target.hp -= tw.damage * 0.4f;
                     if (target.hp <= 0 && !target.dead) { target.dead = true; enemiesKilled++; coin += 20; makeBoom(tp[0], tp[1]); }
                 } else if (tw.type == 1) {
+                    sfx.playLaser();
                     Beam bm = new Beam();
                     bm.x1 = slots[i][0]; bm.y1 = slots[i][1]; bm.x2 = tp[0]; bm.y2 = tp[1]; bm.born = nowMs;
                     beams.add(bm);
                     target.hp -= tw.damage;
                     if (target.hp <= 0 && !target.dead) { target.dead = true; enemiesKilled++; coin += 20; makeBoom(tp[0], tp[1]); }
                 } else {
+                    sfx.playMissile();
                     Bullet b = new Bullet();
                     b.type = 2; b.x = slots[i][0]; b.y = slots[i][1] - 3000;
                     b.angle = (float) (-Math.PI / 2 + (rnd.nextFloat() - 0.5f));
@@ -395,13 +504,12 @@ public class GameView extends View {
                     bullets.add(b);
                 }
             }
-
             ArrayList<Bullet> keepB = new ArrayList<>();
             for (Bullet b : bullets) {
                 if (b.type == 0) {
                     b.x += b.vx * 0.016f; b.y += b.vy * 0.016f; b.life -= 0.016f;
                     if (b.target != null && !b.target.dead) {
-                        float[] tp2 = posOnPath(Math.max(0, b.target.dist));
+                        float[] tp2 = posEnemy(b.target);
                         float dx = b.x - tp2[0], dy = b.y - tp2[1];
                         if (Math.sqrt(dx * dx + dy * dy) < 2500) { makeBoom(tp2[0], tp2[1]); continue; }
                     }
@@ -409,7 +517,7 @@ public class GameView extends View {
                 } else {
                     b.age += 0.016f; b.life -= 0.016f;
                     if (b.target == null || b.target.dead || b.life <= 0) { makeBoom(b.x, b.y); continue; }
-                    float[] tp2 = posOnPath(Math.max(0, b.target.dist));
+                    float[] tp2 = posEnemy(b.target);
                     float desired = (float) Math.atan2(tp2[1] - b.y, tp2[0] - b.x);
                     if (b.age < 0.7f) desired += 1.2f;
                     float diff = desired - b.angle;
@@ -437,12 +545,14 @@ public class GameView extends View {
         cv.scale(zoom, zoom);
         cv.translate(-W / 2f, -H / 2f);
         if (maps[mapId] != null) cv.drawBitmap(maps[mapId], null, new Rect(0, 0, W, H), p);
-        else { p.setColor(Color.rgb(95, 180, 70)); cv.drawRect(0, 0, W, H, p); }
+        else { p.setColor(Color.rgb(95, 180, 70)); p.setAlpha(255); cv.drawRect(0, 0, W, H, p); }
 
+        // ===== TOWER - 30% UKURAN, FULL MATTE, NO TRANSPARAN =====
         for (int i = 0; i < 20; i++) {
             float cx = sx(slots[i][0]), cy = sy(slots[i][1]);
             float rad = W * 0.042f;
             if (towers[i] == null) {
+                p.setAlpha(255);
                 p.setColor(Color.argb(45, 255, 255, 255));
                 p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2);
                 cv.drawCircle(cx, cy, rad * 0.55f, p);
@@ -451,21 +561,30 @@ public class GameView extends View {
                 cv.drawCircle(cx, cy, 4, p);
             } else {
                 Tower tw = towers[i];
+                p.setAlpha(255);
                 p.setColor(Color.argb(90, 0, 0, 0));
                 cv.drawOval(cx - rad * 0.7f, cy + rad * 0.6f, cx + rad * 0.7f, cy + rad * 0.9f, p);
                 int iconIdx = tw.level <= 1 ? 0 : (tw.level == 2 ? 1 : 2);
                 Bitmap icon = towerIcons[tw.type][iconIdx];
+                // Alas matte full color ben ora transparan
+                p.setColor(Color.rgb(45, 45, 48));
+                cv.drawCircle(cx, cy, rad * 0.42f, p);
+                p.setColor(Color.WHITE); p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2);
+                cv.drawCircle(cx, cy, rad * 0.42f, p); p.setStyle(Paint.Style.FILL);
                 if (icon != null) {
-                    float s = rad * 1.4f;
+                    p.setAlpha(255);
+                    float s = rad * 1.4f * 0.30f;
                     cv.drawBitmap(icon, null, new RectF(cx - s, cy - s * 1.1f, cx + s, cy + s * 0.9f), p);
+                    p.setAlpha(255);
                 } else {
                     p.setColor(towerColor(tw.type));
                     cv.drawRect(cx - rad * 0.38f, cy - rad * 0.45f, cx + rad * 0.38f, cy + rad * 0.35f, p);
                 }
-                p.setColor(Color.argb(180, 0, 0, 0));
-                cv.drawRoundRect(new RectF(cx - 32, cy + rad * 1.05f, cx + 32, cy + rad * 1.05f + 32), 8, 8, p);
+                p.setAlpha(255);
+                p.setColor(Color.argb(255, 0, 0, 0));
+                cv.drawRoundRect(new RectF(cx - 32, cy + rad * 0.55f, cx + 32, cy + rad * 0.55f + 32), 8, 8, p);
                 p.setColor(Color.WHITE); p.setTextSize(24); p.setFakeBoldText(true);
-                cv.drawText("Lv" + tw.level, cx - 18, cy + rad * 1.05f + 24, p);
+                cv.drawText("Lv" + tw.level, cx - 18, cy + rad * 0.55f + 24, p);
             }
         }
 
@@ -474,6 +593,7 @@ public class GameView extends View {
             if (nowMs - bm.born < 160) {
                 keepBeam.add(bm);
                 float x1 = sx(bm.x1), y1 = sy(bm.y1), x2 = sx(bm.x2), y2 = sy(bm.y2);
+                p.setAlpha(255);
                 p.setColor(Color.argb(60, 150, 255, 0)); p.setStrokeWidth(22); p.setStyle(Paint.Style.STROKE);
                 cv.drawLine(x1, y1, x2, y2, p);
                 p.setColor(Color.rgb(200, 255, 60)); p.setStrokeWidth(10);
@@ -490,12 +610,12 @@ public class GameView extends View {
         for (Bullet b : bullets) {
             float bx = sx(b.x), by = sy(b.y);
             if (b.type == 0) {
-                p.setColor(Color.rgb(255, 220, 0)); cv.drawCircle(bx, by, 5, p);
+                p.setAlpha(255); p.setColor(Color.rgb(255, 220, 0)); cv.drawCircle(bx, by, 5, p);
                 p.setColor(Color.WHITE); cv.drawCircle(bx, by, 2, p);
             } else {
                 float ang = b.angle;
                 float dx = (float) Math.cos(ang), dy = (float) Math.sin(ang);
-                p.setColor(Color.rgb(255, 150, 0)); cv.drawCircle(bx - dx * 22, by - dy * 22, 9, p);
+                p.setAlpha(255); p.setColor(Color.rgb(255, 150, 0)); cv.drawCircle(bx - dx * 22, by - dy * 22, 9, p);
                 p.setColor(Color.YELLOW); cv.drawCircle(bx - dx * 22, by - dy * 22, 4, p);
                 p.setColor(Color.rgb(220, 220, 220)); p.setStrokeWidth(10); p.setStyle(Paint.Style.STROKE);
                 cv.drawLine(bx - dx * 18, by - dy * 18, bx + dx * 18, by + dy * 18, p);
@@ -504,17 +624,28 @@ public class GameView extends View {
             }
         }
 
+        // ===== LEDAKAN BUBBLY WAVY - TANPA TULISAN KABOOM =====
         ArrayList<Boom> keepBoom = new ArrayList<>();
         for (Boom bo : booms) {
             long age = nowMs - bo.born;
-            if (age < 500) {
+            if (age < 650) {
                 keepBoom.add(bo);
-                float prog = age / 500f;
+                float prog = age / 650f;
                 float bx = sx(bo.x), by = sy(bo.y);
+                p.setAlpha(255);
+                // Gelombang wavy - 3 cincin mengembang karo goyang sin
+                for (int w = 0; w < 3; w++) {
+                    float wr = (20 + prog * 90) + w * 22;
+                    float wob = (float) Math.sin(prog * 18 + w * 2) * 4;
+                    p.setColor(Color.argb((int) (160 * (1 - prog)), 255, 180 + w * 20, 0));
+                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(6 - w);
+                    cv.drawCircle(bx, by, wr + wob, p);
+                    p.setStyle(Paint.Style.FILL);
+                }
                 p.setColor(Color.argb((int) (200 * (1 - prog)), 255, 200, 0));
-                cv.drawCircle(bx, by, 20 + prog * 70, p);
+                cv.drawCircle(bx, by, 20 + prog * 55, p);
                 p.setColor(Color.argb((int) (180 * (1 - prog)), 255, 120, 0));
-                cv.drawCircle(bx, by, 12 + prog * 50, p);
+                cv.drawCircle(bx, by, 12 + prog * 38, p);
                 for (float[] pt : bo.parts) {
                     float px = bx + sx(pt[0] * prog * 0.016f * 8) - sx(0);
                     float py = by + sy(pt[1] * prog * 0.016f * 8) - sy(0);
@@ -523,9 +654,17 @@ public class GameView extends View {
                     cv.drawCircle(px, py, pt[3] / 300 * (1 - prog) + 3, p);
                     p.setAlpha(255);
                 }
-                if (prog < 0.3f) {
-                    p.setColor(Color.WHITE); p.setTextSize(30); p.setFakeBoldText(true);
-                    cv.drawText("KABOOM!", bx - 45, by - 50, p);
+                // Gelembung bubbly
+                for (float[] bb : bo.bubbles) {
+                    float bbx = bx + sx(bb[0] * prog) - sx(0);
+                    float bby = by + sy(bb[1] * prog) - sy(0) - prog * 12;
+                    float br = (bb[2] / 300 * (1 - prog * 0.5f) + 2) * (1 + 0.3f * (float) Math.sin(prog * 20 + bb[3]));
+                    p.setColor(Color.argb((int) (200 * (1 - prog)), 255, 220, 80));
+                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2);
+                    cv.drawCircle(bbx, bby, br, p);
+                    p.setStyle(Paint.Style.FILL);
+                    p.setColor(Color.argb((int) (90 * (1 - prog)), 255, 255, 255));
+                    cv.drawCircle(bbx - br * 0.3f, bby - br * 0.3f, br * 0.4f, p);
                 }
             }
         }
@@ -534,8 +673,9 @@ public class GameView extends View {
         float r = 11.2f;
         for (Enemy en : enemies) {
             if (en.dead) continue;
-            float[] pos = posOnPath(Math.max(0, en.dist));
+            float[] pos = posEnemy(en);
             float mx = sx(pos[0]), my = sy(pos[1]);
+            p.setAlpha(255);
             p.setColor(Color.argb(60, 0, 0, 0));
             cv.drawOval(mx - r * 1.1f, my + r * 0.9f, mx + r * 1.1f, my + r * 1.4f, p);
             p.setColor(Color.rgb(200, 60, 60)); cv.drawCircle(mx, my, r, p);
@@ -550,25 +690,45 @@ public class GameView extends View {
         }
         cv.restore();
 
+        // ===== HUD ATAS =====
+        p.setAlpha(255);
         p.setColor(Color.argb(220, 0, 0, 0));
         cv.drawRoundRect(new RectF(15, 15, W - 15, 95), 20, 20, p);
         p.setColor(Color.WHITE); p.setTextSize(32); p.setFakeBoldText(true);
         cv.drawText(mapName() + " | Coin: " + coin + " | Wave " + wave + "/" + S.waveAmount + " | Kill: " + enemiesKilled, 30, 58, p);
+        p.setColor(lives <= 5 ? Color.RED : Color.YELLOW);
+        p.setTextSize(30);
+        cv.drawText("Lives: " + lives + "  |  Lolos: " + escaped + "/20", 30, 88, p);
         if (paused) { p.setColor(Color.YELLOW); p.setTextSize(46); cv.drawText("PAUSED - Pencet RESUME", W / 2f - 220, H / 2f, p); }
+        if (gameOver) { p.setColor(Color.RED); p.setTextSize(56); cv.drawText("GAME OVER", W / 2f - 150, H / 2f - 20, p); }
 
-        float bw = (W - 60) / 4f, by = 110, bh = 90;
+        // ===== BUTTON 55% + AUTO-HIDE =====
+        float bw = (W - 60) / 4f * 0.55f, bh = 90 * 0.55f, by = 110;
         btnQuit = new RectF(15, by, 15 + bw, by + bh);
         btnPause = new RectF(25 + bw, by, 25 + 2 * bw, by + bh);
         btnSetting = new RectF(35 + 2 * bw, by, 35 + 3 * bw, by + bh);
         btnRestart = new RectF(45 + 3 * bw, by, 45 + 4 * bw, by + bh);
-        drawButton(cv, btnQuit, "QUIT", Color.rgb(180, 40, 40));
-        drawButton(cv, btnPause, paused ? "RESUME" : "PAUSE", Color.rgb(220, 160, 0));
-        drawButton(cv, btnSetting, "SETTING", Color.rgb(60, 100, 200));
-        drawButton(cv, btnRestart, "RESTART", Color.rgb(40, 160, 80));
+        btnDot = new RectF(W - 90, 110, W - 20, 180);
+        if (buttonsVisible) {
+            drawButton(cv, btnQuit, "QUIT", Color.rgb(180, 40, 40));
+            drawButton(cv, btnPause, paused ? "RESUME" : "PAUSE", Color.rgb(220, 160, 0));
+            drawButton(cv, btnSetting, "SETTING", Color.rgb(60, 100, 200));
+            drawButton(cv, btnRestart, "RESTART", Color.rgb(40, 160, 80));
+        } else {
+            p.setAlpha(255);
+            p.setColor(Color.rgb(30, 120, 255));
+            cv.drawCircle(btnDot.centerX(), btnDot.centerY(), 35, p);
+            p.setColor(Color.WHITE); p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(3);
+            cv.drawCircle(btnDot.centerX(), btnDot.centerY(), 35, p);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(Color.WHITE); p.setTextSize(28); p.setFakeBoldText(true);
+            cv.drawText("...", btnDot.centerX() - 14, btnDot.centerY() + 10, p);
+        }
+        p.setAlpha(255);
         p.setColor(Color.argb(150, 0, 0, 0));
         cv.drawRoundRect(new RectF(15, 215, W - 15, 250), 12, 12, p);
         p.setColor(Color.WHITE); p.setTextSize(24);
-        cv.drawText("Cubit=Zoom | Geser=Pan | Tap slot=Build | Tap tower=Upgrade/Sell", 25, 240, p);
+        cv.drawText("Cubit=Zoom | Geser=Pan | Tap slot=Build | Tap tower=Upgrade/Sell | Tap dot biru=Menu", 25, 240, p);
         postInvalidateDelayed(16);
     }
 }
