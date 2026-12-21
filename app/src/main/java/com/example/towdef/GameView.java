@@ -152,7 +152,6 @@ public class GameView extends View {
     static class Boom { float x, y; long born; ArrayList<float[]> parts = new ArrayList<>(); ArrayList<float[]> bubbles = new ArrayList<>(); }
     ArrayList<Boom> booms = new ArrayList<>();
 
-    // 20 INTERCEPTOR SLOTS - RANDOMIZED TIAP NEW GAME / RESTART
     float[][] slots = new float[20][2];
     Paint p = new Paint();
     float[][][] paths = {
@@ -187,7 +186,6 @@ public class GameView extends View {
         if (!loadProgress()) { }
     }
 
-    // ===== RANDOMIZE 20 INTERCEPTOR PLACEHOLDERS - BIRU, DIAMETER 60 TETAP =====
     void randomizeSlots() {
         Random r = new Random(System.currentTimeMillis() + rnd.nextInt(100000));
         int placed = 0;
@@ -202,7 +200,6 @@ public class GameView extends View {
                 if (Math.sqrt(dx * dx + dy * dy) < 9500) { ok = false; break; }
             }
             if (!ok) continue;
-            // Ojo nempel jalur drone banget, ben interceptor ora nutupi jalur
             float minDistToPath = 999999;
             float[][] path = paths[mapId];
             for (int i = 0; i < path.length - 1; i++) {
@@ -220,7 +217,6 @@ public class GameView extends View {
             slots[placed][0] = x; slots[placed][1] = y;
             placed++;
         }
-        // Fallback nek random gagal kebak - isi grid rapi
         if (placed < 20) {
             int idx = placed;
             for (int gy = 0; gy < 4 && idx < 20; gy++) {
@@ -697,18 +693,20 @@ public class GameView extends View {
             float cx = sx(slots[i][0]), cy = sy(slots[i][1]);
             float rad = W * 0.042f;
             if (towers[i] == null) {
-                // PLACEHOLDER BIRU - BENTUK + SIZE TETAP, POSISI RANDOM
-                p.setAlpha(255);
-                float pr = 30;
+                // v103 PLACEHOLDER - SIZE 55% (30 -> 16.5), TRANSPARENCY 64% (alpha 163)
+                p.setAlpha(163);
+                float pr = 30 * 0.55f;
                 p.setColor(Color.rgb(30, 120, 255));
                 p.setStyle(Paint.Style.FILL);
                 cv.drawCircle(cx, cy, pr, p);
                 p.setColor(Color.rgb(0, 30, 110));
-                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(4);
+                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2);
                 cv.drawCircle(cx, cy, pr, p);
                 p.setStyle(Paint.Style.FILL);
-                p.setColor(Color.WHITE); p.setTextSize(28); p.setFakeBoldText(true);
-                cv.drawText("+", cx - 8, cy + 10, p);
+                p.setAlpha(163);
+                p.setColor(Color.WHITE); p.setTextSize(28 * 0.55f); p.setFakeBoldText(true);
+                cv.drawText("+", cx - 4, cy + 5, p);
+                p.setAlpha(255);
             } else {
                 Tower tw = towers[i];
                 p.setAlpha(255);
@@ -817,39 +815,55 @@ public class GameView extends View {
         }
         booms = keepBoom;
 
-        float r = 11.2f;
+        // v103 - DRONE SHAPES BARU
+        float rBase = 11.2f;
         for (Enemy en : enemies) {
             if (en.dead) continue;
             float[] pos = posEnemy(en);
             float mx = sx(pos[0]), my = sy(pos[1]);
             p.setAlpha(255);
             p.setColor(Color.argb(60, 0, 0, 0));
-            cv.drawOval(mx - r * 1.1f, my + r * 0.9f, mx + r * 1.1f, my + r * 1.4f, p);
             if (en.isDrone) {
-                p.setColor(Color.rgb(170, 255, 130));
-                cv.drawCircle(mx, my, r * 1.15f, p);
-                p.setColor(Color.rgb(60, 200, 80));
-                cv.drawRect(mx - r * 1.6f, my - 2, mx + r * 1.6f, my + 2, p);
-                p.setColor(Color.WHITE);
-                cv.drawCircle(mx - r * 0.32f, my - r * 0.15f, r * 0.28f, p);
-                cv.drawCircle(mx + r * 0.32f, my - r * 0.15f, r * 0.28f, p);
-                p.setColor(Color.BLACK);
-                cv.drawCircle(mx - r * 0.32f, my - r * 0.15f, r * 0.12f, p);
-                cv.drawCircle(mx + r * 0.32f, my - r * 0.15f, r * 0.12f, p);
+                float r = rBase * 1.06f;
+                cv.drawOval(mx - r * 1.1f, my + r * 0.9f, mx + r * 1.1f, my + r * 1.4f, p);
+                // CLEVER DRONE - BIG * ASTERISK - 3 GARIS, UJUNG IJO TERANG, TENGAH KUNING
+                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(6); p.setStrokeCap(Paint.Cap.ROUND);
+                p.setColor(Color.rgb(80, 255, 80));
+                cv.drawLine(mx - r, my, mx + r, my, p);
+                cv.drawLine(mx - r * 0.5f, my - r * 0.87f, mx + r * 0.5f, my + r * 0.87f, p);
+                cv.drawLine(mx - r * 0.5f, my + r * 0.87f, mx + r * 0.5f, my - r * 0.87f, p);
+                p.setStyle(Paint.Style.FILL);
+                float[][] tips = {{-r,0},{r,0},{-r*0.5f,-r*0.87f},{r*0.5f,r*0.87f},{-r*0.5f,r*0.87f},{r*0.5f,-r*0.87f}};
+                p.setColor(Color.rgb(120, 255, 120));
+                for (float[] tp : tips) cv.drawCircle(mx + tp[0], my + tp[1], r * 0.28f, p);
+                p.setColor(Color.YELLOW);
+                cv.drawCircle(mx, my, r * 0.38f, p);
+                p.setColor(Color.rgb(255, 200, 0));
+                cv.drawCircle(mx, my, r * 0.20f, p);
                 if (en.droneState == 1) { p.setColor(Color.YELLOW); p.setTextSize(20); p.setFakeBoldText(true); cv.drawText("<<", mx - 28, my - r - 10, p); }
             } else {
-                p.setColor(Color.rgb(200, 60, 60)); cv.drawCircle(mx, my, r, p);
+                float r = rBase * 1.15f;
+                cv.drawOval(mx - r * 1.1f, my + r * 0.9f, mx + r * 1.1f, my + r * 1.4f, p);
+                // REGULAR DRONE - X ABANG + 4 UJUNG PUTIH
+                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(7); p.setStrokeCap(Paint.Cap.ROUND);
+                p.setColor(Color.rgb(230, 30, 30));
+                cv.drawLine(mx - r * 0.75f, my - r * 0.75f, mx + r * 0.75f, my + r * 0.75f, p);
+                cv.drawLine(mx - r * 0.75f, my + r * 0.75f, mx + r * 0.75f, my - r * 0.75f, p);
+                p.setStyle(Paint.Style.FILL);
                 p.setColor(Color.WHITE);
-                cv.drawCircle(mx - r * 0.32f, my - r * 0.15f, r * 0.25f, p);
-                cv.drawCircle(mx + r * 0.32f, my - r * 0.15f, r * 0.25f, p);
-                p.setColor(Color.BLACK);
-                cv.drawCircle(mx - r * 0.32f, my - r * 0.15f, r * 0.10f, p);
-                cv.drawCircle(mx + r * 0.32f, my - r * 0.15f, r * 0.10f, p);
+                cv.drawCircle(mx - r * 0.75f, my - r * 0.75f, r * 0.26f, p);
+                cv.drawCircle(mx + r * 0.75f, my + r * 0.75f, r * 0.26f, p);
+                cv.drawCircle(mx - r * 0.75f, my + r * 0.75f, r * 0.26f, p);
+                cv.drawCircle(mx + r * 0.75f, my - r * 0.75f, r * 0.26f, p);
+                p.setColor(Color.rgb(230, 30, 30));
+                cv.drawCircle(mx, my, r * 0.22f, p);
             }
             float bwHP = en.isDrone ? 48 : 36;
-            p.setColor(Color.BLACK); cv.drawRect(mx - bwHP / 2, my - r - 14, mx + bwHP / 2, my - r - 8, p);
-            p.setColor(en.isDrone ? Color.rgb(170, 255, 130) : Color.GREEN);
-            cv.drawRect(mx - bwHP / 2, my - r - 14, mx - bwHP / 2 + bwHP * (en.hp / en.maxHp), my - r - 8, p);
+            float rr = en.isDrone ? rBase * 1.06f : rBase * 1.15f;
+            p.setAlpha(255); p.setStyle(Paint.Style.FILL);
+            p.setColor(Color.BLACK); cv.drawRect(mx - bwHP / 2, my - rr - 14, mx + bwHP / 2, my - rr - 8, p);
+            p.setColor(en.isDrone ? Color.rgb(120, 255, 120) : Color.GREEN);
+            cv.drawRect(mx - bwHP / 2, my - rr - 14, mx - bwHP / 2 + bwHP * (en.hp / en.maxHp), my - rr - 8, p);
         }
         cv.restore();
 
