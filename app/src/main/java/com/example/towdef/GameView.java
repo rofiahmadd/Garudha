@@ -138,13 +138,18 @@ public class GameView extends View {
     int lives = 20;
     int escaped = 0;
     long lastInteract = System.currentTimeMillis();
-    boolean buttonsVisible = true;
-    RectF btnDot;
+    boolean hudVisible = false;
     long lastSave = 0;
     Context ctxRef;
     int sohidTargetInWave = 5;
     int sohidSpawnedInWave = 0;
     float sohidSpawnTimer = 0;
+    // HUD press-hold 0.333 detik
+    long pressStartTime = 0;
+    float pressStartX = 0, pressStartY = 0;
+    boolean pressHolding = false;
+    boolean pressHoldFired = false;
+    Runnable pressHoldRunnable = null;
 
     static class Enemy {
         float dist; float hp; float maxHp; boolean dead; float phase; float wobbleAmp;
@@ -254,6 +259,9 @@ public class GameView extends View {
         return sign * (b + jitter);
     }
 
+    // SOHID ERRATIC: speed 2.85x - 5.77x, diundi ulang saben belok
+    float rollSohidSpeed() { return 2.85f + rnd.nextFloat() * 2.92f; }
+
     Enemy makeSohid() {
         Enemy en = new Enemy();
         en.isSohid = true;
@@ -261,10 +269,11 @@ public class GameView extends View {
         en.sy = 6000 + rnd.nextFloat() * (WORLD_H - 12000);
         en.sohidAngleDeg = pickSohidAngle();
         en.angle = (float) Math.toRadians(en.sohidAngleDeg);
-        en.speedMult = 1.7f + rnd.nextFloat() * 0.9f;
+        en.speedMult = rollSohidSpeed();
         en.turnsLeft = 3 + rnd.nextInt(5);
         en.distToNextTurn = 9000 + rnd.nextFloat() * 9000;
-        en.maxHp = S.enemyBaselineStrength * 1.2f;
+        // Resilience Sohid: 0.2x - 0.35x baseline
+        en.maxHp = S.enemyBaselineStrength * (0.20f + rnd.nextFloat() * 0.15f);
         en.hp = en.maxHp;
         en.phase = rnd.nextFloat() * 6.28f;
         return en;
@@ -368,7 +377,7 @@ public class GameView extends View {
         lives = 20; escaped = 0; gameOver = false; gameOverShown = false;
         victory = false; victoryShown = false;
         zoom = 1.0f; offX = 0; offY = 0; paused = false;
-        lastInteract = System.currentTimeMillis(); buttonsVisible = true;
+        lastInteract = System.currentTimeMillis(); hudVisible = false;
         clearSave();
     }
     public void restartGame() { pickNewMap(); invalidate(); }
@@ -543,13 +552,52 @@ public class GameView extends View {
             .setNegativeButton("CANCEL", null).show();
     }
 
+    boolean isOnSlot(float wx, float wy) {
+        for (int i = 0; i < 20; i++) {
+            float ddx = wx - slots[i][0], ddy = wy - slots[i][1];
+            if (Math.sqrt(ddx * ddx + ddy * ddy) < 5000) return true;
+        }
+        return false;
+    }
+    float[] screenToWorld(float scX, float scY) {
+        float x = (scX - getWidth() / 2 - offX) / zoom + getWidth() / 2;
+        float y = (scY - getHeight() / 2 - offY) / zoom + getHeight() / 2;
+        return new float[]{ x / getWidth() * WORLD_W, y / getHeight() * WORLD_H };
+    }
+
     @Override public boolean onTouchEvent(MotionEvent e) {
+        if (e.getAction() == MotionEvent.ACTION_DOWN) {
+            pressStartTime = System.currentTimeMillis();
+            pressStartX = e.getX(); pressStartY = e.getY();
+            pressHolding = true; pressHoldFired = false;
+            pressHoldRunnable = () -> {
+                if (pressHolding && !pressHoldFired) {
+                    pressHoldFired = true;
+                    float[] w = screenToWorld(pressStartX, pressStartY);
+                    // Mung nek area kosong, dudu slot, dudu tombol
+                    if (!isOnSlot(w[0], w[1]) && !hit(btnQuit, pressStartX, pressStartY) && !hit(btnPause, pressStartX, pressStartY) && !hit(btnSetting, pressStartX, pressStartY) && !hit(btnRestart, pressStartX, pressStartY)) {
+                        hudVisible = true;
+                        lastInteract = System.currentTimeMillis();
+                        invalidate();
+                    }
+                }
+            };
+            postDelayed(pressHoldRunnable, 333);
+        }
+        if (e.getAction() == MotionEvent.ACTION_MOVE) {
+            if (pressHolding) {
+                float dx = e.getX() - pressStartX, dy = e.getY() - pressStartY;
+                if (Math.sqrt(dx * dx + dy * dy) > 30) pressHolding = false;
+            }
+        }
+        if (e.getAction() == MotionEvent.ACTION_UP || e.getAction() == MotionEvent.ACTION_CANCEL) {
+            pressHolding = false;
+            if (pressHoldRunnable != null) removeCallbacks(pressHoldRunnable);
+        }
         lastInteract = System.currentTimeMillis();
-        if (!buttonsVisible) buttonsVisible = true;
         if (e.getAction() == MotionEvent.ACTION_UP && e.getPointerCount() == 1 && !isZooming) {
             float tx = e.getX(), ty = e.getY();
-            if (hit(btnDot, tx, ty)) { buttonsVisible = true; invalidate(); return true; }
-            if (buttonsVisible) {
+            if (hudVisible) {
                 if (hit(btnQuit, tx, ty)) { showQuitDialog(); return true; }
                 if (hit(btnPause, tx, ty)) { paused = !paused; Toast.makeText(getContext(), paused ? "PAUSED" : "RESUMED", Toast.LENGTH_SHORT).show(); invalidate(); return true; }
                 if (hit(btnSetting, tx, ty)) { showSettingDialog(); return true; }
@@ -580,7 +628,8 @@ public class GameView extends View {
         }
         if (e.getAction() == MotionEvent.ACTION_UP && !isZooming) {
             long now = System.currentTimeMillis();
-            if (!buttonsVisible && hit(btnDot, e.getX(), e.getY())) { buttonsVisible = true; lastInteract = now; invalidate(); return true; }
+            // Nek press-hold 0.333 detik wis munculno HUD, ojo diterusno dadi tap slot
+            if (pressHoldFired) { pressHoldFired = false; return true; }
             if (now - lastTapTime < 300) { zoom = 1.0f; offX = 0; offY = 0; lastTapTime = 0; invalidate(); return true; }
             lastTapTime = now;
             float scX = (e.getX() - getWidth() / 2 - offX) / zoom + getWidth() / 2;
@@ -617,7 +666,7 @@ public class GameView extends View {
         int W = getWidth(), H = getHeight();
         if (W == 0 || H == 0) return;
         long nowMs = System.currentTimeMillis();
-        if (buttonsVisible && nowMs - lastInteract > 4000) buttonsVisible = false;
+        if (hudVisible && nowMs - lastInteract > 4000) hudVisible = false;
         if (gameOver) { showGameOver(); }
         if (victory) { showVictory(); }
         if (nowMs - lastSave > 1000 && !gameOver && !victory) { lastSave = nowMs; saveProgress(); }
@@ -681,10 +730,12 @@ public class GameView extends View {
                         en.turnsLeft--;
                         en.sohidAngleDeg = pickSohidAngle();
                         en.angle = (float) Math.toRadians(en.sohidAngleDeg);
+                        // ERRATIC: speed diundi ulang saben belok
+                        en.speedMult = rollSohidSpeed();
                         en.distToNextTurn = 9000 + rnd.nextFloat() * 9000;
                     }
-                    if (en.sy < 3000) { en.sohidAngleDeg = 15 + rnd.nextFloat() * 20; en.angle = (float) Math.toRadians(en.sohidAngleDeg); }
-                    if (en.sy > WORLD_H - 3000) { en.sohidAngleDeg = -(15 + rnd.nextFloat() * 20); en.angle = (float) Math.toRadians(en.sohidAngleDeg); }
+                    if (en.sy < 3000) { en.sohidAngleDeg = 15 + rnd.nextFloat() * 20; en.angle = (float) Math.toRadians(en.sohidAngleDeg); en.speedMult = rollSohidSpeed(); }
+                    if (en.sy > WORLD_H - 3000) { en.sohidAngleDeg = -(15 + rnd.nextFloat() * 20); en.angle = (float) Math.toRadians(en.sohidAngleDeg); en.speedMult = rollSohidSpeed(); }
                     if (en.sx > WORLD_W + 3000) {
                         en.dead = true; escaped++; lives--;
                         if (lives <= 0) { lives = 0; gameOver = true; }
@@ -954,10 +1005,11 @@ public class GameView extends View {
                 cv.drawPath(tri2, p);
                 p.setColor(Color.YELLOW);
                 cv.drawCircle(mx, my, r * 0.22f, p);
+                // HEALTH BAR SERAGAM: GREEN over BLACK
                 float bwHP = 52;
                 p.setAlpha(255); p.setStyle(Paint.Style.FILL);
                 p.setColor(Color.BLACK); cv.drawRect(mx - bwHP / 2, my - r - 14, mx + bwHP / 2, my - r - 8, p);
-                p.setColor(Color.rgb(255, 140, 0));
+                p.setColor(Color.GREEN);
                 cv.drawRect(mx - bwHP / 2, my - r - 14, mx - bwHP / 2 + bwHP * (en.hp / en.maxHp), my - r - 8, p);
             } else if (en.isDrone) {
                 float r = rBase * 1.06f;
@@ -976,10 +1028,11 @@ public class GameView extends View {
                 p.setColor(Color.rgb(255, 200, 0));
                 cv.drawCircle(mx, my, r * 0.20f, p);
                 if (en.droneState == 1) { p.setColor(Color.YELLOW); p.setTextSize(20); p.setFakeBoldText(true); cv.drawText("<<", mx - 28, my - r - 10, p); }
+                // HEALTH BAR SERAGAM: GREEN over BLACK
                 float bwHP = 48;
                 p.setAlpha(255); p.setStyle(Paint.Style.FILL);
                 p.setColor(Color.BLACK); cv.drawRect(mx - bwHP / 2, my - r - 14, mx + bwHP / 2, my - r - 8, p);
-                p.setColor(Color.rgb(0, 70, 220));
+                p.setColor(Color.GREEN);
                 cv.drawRect(mx - bwHP / 2, my - r - 14, mx - bwHP / 2 + bwHP * (en.hp / en.maxHp), my - r - 8, p);
             } else {
                 float r = rBase * 1.15f;
@@ -996,6 +1049,7 @@ public class GameView extends View {
                 cv.drawCircle(mx + r * 0.75f, my - r * 0.75f, r * 0.26f, p);
                 p.setColor(Color.rgb(230, 30, 30));
                 cv.drawCircle(mx, my, r * 0.22f, p);
+                // HEALTH BAR SERAGAM: GREEN over BLACK
                 float bwHP = 36;
                 p.setAlpha(255); p.setStyle(Paint.Style.FILL);
                 p.setColor(Color.BLACK); cv.drawRect(mx - bwHP / 2, my - r - 14, mx + bwHP / 2, my - r - 8, p);
@@ -1005,39 +1059,32 @@ public class GameView extends View {
         }
         cv.restore();
 
-        p.setAlpha(255);
-        p.setColor(Color.argb(220, 0, 0, 0));
-        cv.drawRoundRect(new RectF(15, 15, W - 15, 95), 20, 20, p);
-        p.setColor(Color.WHITE); p.setTextSize(32); p.setFakeBoldText(true);
-        cv.drawText(mapName() + " | Coin: " + coin + " | Wave " + wave + "/" + S.waveAmount + " | Drone " + spawnedInWave + "/" + S.enemyPerWave + " | Drone Down: " + enemiesKilled, 30, 58, p);
-        p.setColor(lives <= 5 ? Color.RED : Color.YELLOW);
-        p.setTextSize(30);
-        cv.drawText("Lives: " + lives + "  |  Drone Lolos: " + escaped + "/20  |  Clever: " + countDrones() + " | Sohid: " + countSohid() + " | Target Clever: " + cleverTargetInWave + " Sohid: " + sohidTargetInWave, 30, 88, p);
-        if (paused) { p.setColor(Color.YELLOW); p.setTextSize(46); cv.drawText("PAUSED - Pencet RESUME", W / 2f - 220, H / 2f, p); }
-        if (gameOver) { p.setColor(Color.RED); p.setTextSize(56); cv.drawText("MISSION FAILED", W / 2f - 180, H / 2f - 20, p); }
-        if (victory) { p.setColor(Color.GREEN); p.setTextSize(56); cv.drawText("VICTORY! GARUDA MENANG!", W / 2f - 260, H / 2f - 20, p); }
+        // HUD - mung nek hudVisible, auto-hide 4 detik, blue circle HAPUS
+        if (hudVisible) {
+            p.setAlpha(255);
+            p.setColor(Color.argb(220, 0, 0, 0));
+            cv.drawRoundRect(new RectF(15, 15, W - 15, 95), 20, 20, p);
+            p.setColor(Color.WHITE); p.setTextSize(32); p.setFakeBoldText(true);
+            cv.drawText(mapName() + " | Coin: " + coin + " | Wave " + wave + "/" + S.waveAmount + " | Drone " + spawnedInWave + "/" + S.enemyPerWave + " | Drone Down: " + enemiesKilled, 30, 58, p);
+            p.setColor(lives <= 5 ? Color.RED : Color.YELLOW);
+            p.setTextSize(30);
+            cv.drawText("Lives: " + lives + "  |  Drone Lolos: " + escaped + "/20  |  Clever: " + countDrones() + " | Sohid: " + countSohid() + " | Target Clever: " + cleverTargetInWave + " Sohid: " + sohidTargetInWave, 30, 88, p);
 
-        float bw = (W - 60) / 4f * 0.55f, bh = 90 * 0.55f, by = 110;
-        btnQuit = new RectF(15, by, 15 + bw, by + bh);
-        btnPause = new RectF(25 + bw, by, 25 + 2 * bw, by + bh);
-        btnSetting = new RectF(35 + 2 * bw, by, 35 + 3 * bw, by + bh);
-        btnRestart = new RectF(45 + 3 * bw, by, 45 + 4 * bw, by + bh);
-        btnDot = new RectF(W - 90, 110, W - 20, 180);
-        if (buttonsVisible) {
+            float bw = (W - 60) / 4f * 0.55f, bh = 90 * 0.55f, by = 110;
+            btnQuit = new RectF(15, by, 15 + bw, by + bh);
+            btnPause = new RectF(25 + bw, by, 25 + 2 * bw, by + bh);
+            btnSetting = new RectF(35 + 2 * bw, by, 35 + 3 * bw, by + bh);
+            btnRestart = new RectF(45 + 3 * bw, by, 45 + 4 * bw, by + bh);
             drawButton(cv, btnQuit, "QUIT", Color.rgb(180, 40, 40));
             drawButton(cv, btnPause, paused ? "RESUME" : "PAUSE", Color.rgb(220, 160, 0));
             drawButton(cv, btnSetting, "SETTING", Color.rgb(60, 100, 200));
             drawButton(cv, btnRestart, "RESTART", Color.rgb(40, 160, 80));
         } else {
-            p.setAlpha(255);
-            p.setColor(Color.rgb(30, 120, 255));
-            cv.drawCircle(btnDot.centerX(), btnDot.centerY(), 35, p);
-            p.setColor(Color.WHITE); p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(3);
-            cv.drawCircle(btnDot.centerX(), btnDot.centerY(), 35, p);
-            p.setStyle(Paint.Style.FILL);
-            p.setColor(Color.WHITE); p.setTextSize(28); p.setFakeBoldText(true);
-            cv.drawText("...", btnDot.centerX() - 14, btnDot.centerY() + 10, p);
+            btnQuit = null; btnPause = null; btnSetting = null; btnRestart = null;
         }
+        if (paused) { p.setColor(Color.YELLOW); p.setTextSize(46); cv.drawText("PAUSED - Pencet RESUME", W / 2f - 220, H / 2f, p); }
+        if (gameOver) { p.setColor(Color.RED); p.setTextSize(56); cv.drawText("MISSION FAILED", W / 2f - 180, H / 2f - 20, p); }
+        if (victory) { p.setColor(Color.GREEN); p.setTextSize(56); cv.drawText("VICTORY! GARUDA MENANG!", W / 2f - 260, H / 2f - 20, p); }
         postInvalidateDelayed(16);
     }
 }
