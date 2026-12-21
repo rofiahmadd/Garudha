@@ -5,11 +5,11 @@ android {
     namespace 'com.example.towdef'
     compileSdk 34
     defaultConfig {
-        applicationId "com.example.towdef"
+        applicationId "com.garuda.dronewars"
         minSdk 24
         targetSdk 34
-        versionCode 100
-        versionName "100"
+        versionCode 101
+        versionName "101"
     }
     signingConfigs {
         release {
@@ -28,7 +28,7 @@ android {
     applicationVariants.all { variant ->
         variant.outputs.all { output ->
             if (variant.buildType.name == "release") {
-                outputFileName = "garudha v100.apk"
+                outputFileName = "garudha v101.apk"
             }
         }
     }
