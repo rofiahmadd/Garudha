@@ -9,6 +9,7 @@ import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.media.AudioFormat;
@@ -130,7 +131,6 @@ public class GameView extends View {
     boolean victoryShown = false;
     int coin = S.playerInitialCoin;
     int wave = 1;
-    // START OVER - WAVE TRACKING BENERAN
     int spawnedInWave = 0;
     int cleverSpawnedInWave = 0;
     int cleverTargetInWave = 5;
@@ -142,10 +142,19 @@ public class GameView extends View {
     RectF btnDot;
     long lastSave = 0;
     Context ctxRef;
+    // SOHID - per wave diundi 3-7
+    int sohidTargetInWave = 5;
+    int sohidSpawnedInWave = 0;
+    float sohidSpawnTimer = 0;
 
     static class Enemy {
         float dist; float hp; float maxHp; boolean dead; float phase; float wobbleAmp;
         boolean isDrone = false; int droneState = 0; long droneTimer = 0; float sideLane = 0;
+        // SOHID
+        boolean isSohid = false;
+        float sx, sy; float angle; float speedMult;
+        int turnsLeft; float distToNextTurn;
+        float sohidAngleDeg;
     }
     ArrayList<Enemy> enemies = new ArrayList<>();
     float spawnTimer = 0;
@@ -236,6 +245,33 @@ public class GameView extends View {
     }
 
     void rollCleverTarget() { cleverTargetInWave = 3 + rnd.nextInt(9); cleverSpawnedInWave = 0; }
+    void rollSohidTarget() { sohidTargetInWave = 3 + rnd.nextInt(5); sohidSpawnedInWave = 0; sohidSpawnTimer = 1.0f; }
+
+    // SOHID - sudut patah: 0, 15, 25, 37, 43 + random antarane, +/- . Ora smooth, langsung belok.
+    float pickSohidAngle() {
+        float[] base = {0, 15, 25, 37, 43};
+        float b = base[rnd.nextInt(base.length)];
+        float jitter = rnd.nextFloat() * 6f;
+        float sign = rnd.nextBoolean() ? 1 : -1;
+        if (b == 0) return (rnd.nextFloat() - 0.5f) * 10f;
+        return sign * (b + jitter);
+    }
+
+    Enemy makeSohid() {
+        Enemy en = new Enemy();
+        en.isSohid = true;
+        en.sx = -3000;
+        en.sy = 6000 + rnd.nextFloat() * (WORLD_H - 12000);
+        en.sohidAngleDeg = pickSohidAngle();
+        en.angle = (float) Math.toRadians(en.sohidAngleDeg);
+        en.speedMult = 1.7f + rnd.nextFloat() * 0.9f; // 1.7x - 2.6x
+        en.turnsLeft = 3 + rnd.nextInt(5); // 3 - 7x belok
+        en.distToNextTurn = 9000 + rnd.nextFloat() * 9000;
+        en.maxHp = S.enemyBaselineStrength * 1.2f;
+        en.hp = en.maxHp;
+        en.phase = rnd.nextFloat() * 6.28f;
+        return en;
+    }
 
     void saveProgress() {
         try {
@@ -246,6 +282,8 @@ public class GameView extends View {
             ed.putInt("spawnedInWave", spawnedInWave);
             ed.putInt("cleverSpawned", cleverSpawnedInWave);
             ed.putInt("cleverTarget", cleverTargetInWave);
+            ed.putInt("sohidSpawned", sohidSpawnedInWave);
+            ed.putInt("sohidTarget", sohidTargetInWave);
             ed.putInt("kills", enemiesKilled); ed.putInt("lives", lives); ed.putInt("escaped", escaped);
             ed.putBoolean("gameOver", gameOver);
             ed.putBoolean("victory", victory);
@@ -274,6 +312,8 @@ public class GameView extends View {
             spawnedInWave = sp.getInt("spawnedInWave", 0);
             cleverSpawnedInWave = sp.getInt("cleverSpawned", 0);
             cleverTargetInWave = sp.getInt("cleverTarget", 5);
+            sohidSpawnedInWave = sp.getInt("sohidSpawned", 0);
+            sohidTargetInWave = sp.getInt("sohidTarget", 5);
             enemiesKilled = sp.getInt("kills", 0);
             lives = sp.getInt("lives", 20);
             escaped = sp.getInt("escaped", 0);
@@ -324,6 +364,7 @@ public class GameView extends View {
         mapId = rnd.nextInt(4);
         randomizeSlots();
         rollCleverTarget();
+        rollSohidTarget();
         enemies.clear(); bullets.clear(); beams.clear(); booms.clear();
         for (int i = 0; i < 20; i++) towers[i] = null;
         coin = S.playerInitialCoin; wave = 1; spawnedInWave = 0; enemiesKilled = 0; spawnTimer = 0;
@@ -356,6 +397,7 @@ public class GameView extends View {
     }
 
     float[] posEnemy(Enemy en) {
+        if (en.isSohid) return new float[]{ en.sx, en.sy };
         float[] base = posOnPath(Math.max(0, en.dist));
         float dx = base[2], dy = base[3];
         float len = (float) Math.sqrt(dx * dx + dy * dy);
@@ -570,6 +612,7 @@ public class GameView extends View {
     }
 
     int countDrones() { int c = 0; for (Enemy en : enemies) if (!en.dead && en.isDrone) c++; return c; }
+    int countSohid() { int c = 0; for (Enemy en : enemies) if (!en.dead && en.isSohid) c++; return c; }
     int countAlive() { int c = 0; for (Enemy en : enemies) if (!en.dead) c++; return c; }
 
     @Override protected void onDraw(Canvas cv) {
@@ -584,7 +627,7 @@ public class GameView extends View {
 
         if (!paused && !gameOver && !victory) {
             spawnTimer += 0.016f;
-            if (spawnedInWave < S.enemyPerWave && spawnTimer > 0.8f && countAlive() < S.enemyPerWave) {
+            if (spawnedInWave < S.enemyPerWave && spawnTimer > 0.8f && countAlive() < S.enemyPerWave + 7) {
                 spawnTimer = 0;
                 spawnedInWave++;
                 Enemy en = new Enemy();
@@ -611,21 +654,48 @@ public class GameView extends View {
                 en.droneState = 0; en.droneTimer = nowMs + 1200 + rnd.nextInt(2000);
                 enemies.add(en);
             }
-            if (spawnedInWave >= S.enemyPerWave && countAlive() == 0) {
+            // SOHID SPAWN - acak neng tengah wave, ora bareng kabeh
+            sohidSpawnTimer -= 0.016f;
+            if (sohidSpawnedInWave < sohidTargetInWave && sohidSpawnTimer <= 0) {
+                sohidSpawnedInWave++;
+                sohidSpawnTimer = 2.0f + rnd.nextFloat() * 4.0f;
+                enemies.add(makeSohid());
+            }
+            if (spawnedInWave >= S.enemyPerWave && sohidSpawnedInWave >= sohidTargetInWave && countAlive() == 0) {
                 if (wave >= S.waveAmount) {
                     victory = true;
                 } else {
                     wave++;
                     spawnedInWave = 0;
                     rollCleverTarget();
+                    rollSohidTarget();
                     spawnTimer = -2.0f;
-                    Toast.makeText(getContext(), "WAVE " + wave + "/" + S.waveAmount + " - Clever: " + cleverTargetInWave + " drone!", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(getContext(), "WAVE " + wave + "/" + S.waveAmount + " - Clever: " + cleverTargetInWave + " | Sohid: " + sohidTargetInWave, Toast.LENGTH_SHORT).show();
                 }
             }
             float step = S.enemyWalkingSpeed * 0.36f;
             for (Enemy en : enemies) {
                 if (en.dead) continue;
-                if (en.isDrone) {
+                if (en.isSohid) {
+                    // SOHID: lurus patah, ora melengkung. Belok langsung ganti sudut.
+                    float spd = step * en.speedMult;
+                    en.sx += (float) Math.cos(en.angle) * spd;
+                    en.sy += (float) Math.sin(en.angle) * spd;
+                    en.distToNextTurn -= spd;
+                    if (en.turnsLeft > 0 && en.distToNextTurn <= 0) {
+                        en.turnsLeft--;
+                        en.sohidAngleDeg = pickSohidAngle();
+                        en.angle = (float) Math.toRadians(en.sohidAngleDeg);
+                        en.distToNextTurn = 9000 + rnd.nextFloat() * 9000;
+                    }
+                    // Jaga ben tetep neng map, nek kebablasan nduwur/ngisor, belok balik
+                    if (en.sy < 3000) { en.sohidAngleDeg = 15 + rnd.nextFloat() * 20; en.angle = (float) Math.toRadians(en.sohidAngleDeg); }
+                    if (en.sy > WORLD_H - 3000) { en.sohidAngleDeg = -(15 + rnd.nextFloat() * 20); en.angle = (float) Math.toRadians(en.sohidAngleDeg); }
+                    if (en.sx > WORLD_W + 3000) {
+                        en.dead = true; escaped++; lives--;
+                        if (lives <= 0) { lives = 0; gameOver = true; }
+                    }
+                } else if (en.isDrone) {
                     if (en.droneState == 0 && nowMs > en.droneTimer) {
                         en.droneState = 1;
                         en.droneTimer = nowMs + 700 + rnd.nextInt(500);
@@ -644,7 +714,7 @@ public class GameView extends View {
                 } else {
                     en.dist += step;
                 }
-                if (en.dist > pathTotalLength()) {
+                if (!en.isSohid && en.dist > pathTotalLength()) {
                     en.dead = true; escaped++; lives--;
                     if (lives <= 0) { lives = 0; gameOver = true; }
                 }
@@ -739,8 +809,8 @@ public class GameView extends View {
             float cx = sx(slots[i][0]), cy = sy(slots[i][1]);
             float rad = W * 0.042f;
             if (towers[i] == null) {
-                // PLACEHOLDER - 70% soko current v103 (16.5 -> 11.5), TRANSPARENCY 25% (alpha 64)
-                p.setAlpha(64);
+                // PLACEHOLDER - transparansi 80%, ketok mung 20% (alpha 51)
+                p.setAlpha(51);
                 float pr = 30 * 0.55f * 0.70f;
                 p.setColor(Color.rgb(30, 120, 255));
                 p.setStyle(Paint.Style.FILL);
@@ -749,7 +819,7 @@ public class GameView extends View {
                 p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(1.5f);
                 cv.drawCircle(cx, cy, pr, p);
                 p.setStyle(Paint.Style.FILL);
-                p.setAlpha(64);
+                p.setAlpha(51);
                 p.setColor(Color.WHITE); p.setTextSize(28 * 0.55f * 0.70f); p.setFakeBoldText(true);
                 cv.drawText("+", cx - 3, cy + 4, p);
                 p.setAlpha(255);
@@ -868,23 +938,62 @@ public class GameView extends View {
             float mx = sx(pos[0]), my = sy(pos[1]);
             p.setAlpha(255);
             p.setColor(Color.argb(60, 0, 0, 0));
-            if (en.isDrone) {
+            if (en.isSohid) {
+                // SOHID - segitiga oranye terang, moncong neng arah mabur
+                float r = rBase * 1.35f;
+                cv.drawOval(mx - r * 1.1f, my + r * 0.9f, mx + r * 1.1f, my + r * 1.4f, p);
+                p.setStyle(Paint.Style.FILL);
+                Path tri = new Path();
+                float a = en.angle;
+                float nx = (float) Math.cos(a), ny = (float) Math.sin(a);
+                float px = -ny, py = nx;
+                tri.moveTo(mx + nx * r * 1.6f, my + ny * r * 1.6f);
+                tri.lineTo(mx - nx * r * 0.9f + px * r * 1.0f, my - ny * r * 0.9f + py * r * 1.0f);
+                tri.lineTo(mx - nx * r * 0.9f - px * r * 1.0f, my - ny * r * 0.9f - py * r * 1.0f);
+                tri.close();
+                p.setColor(Color.rgb(255, 140, 0));
+                cv.drawPath(tri, p);
+                p.setColor(Color.rgb(255, 200, 0));
+                Path tri2 = new Path();
+                tri2.moveTo(mx + nx * r * 1.2f, my + ny * r * 1.2f);
+                tri2.lineTo(mx - nx * r * 0.6f + px * r * 0.6f, my - ny * r * 0.6f + py * r * 0.6f);
+                tri2.lineTo(mx - nx * r * 0.6f - px * r * 0.6f, my - ny * r * 0.6f - py * r * 0.6f);
+                tri2.close();
+                cv.drawPath(tri2, p);
+                p.setColor(Color.YELLOW);
+                cv.drawCircle(mx, my, r * 0.22f, p);
+                float bwHP = 52;
+                p.setAlpha(255); p.setStyle(Paint.Style.FILL);
+                p.setColor(Color.BLACK); cv.drawRect(mx - bwHP / 2, my - r - 14, mx + bwHP / 2, my - r - 8, p);
+                p.setColor(Color.rgb(255, 140, 0));
+                cv.drawRect(mx - bwHP / 2, my - bwHP / 2 + bwHP * (en.hp / en.maxHp), my - r - 8, p);
+                // fix HP bar - gambar ulang bener
+                p.setColor(Color.BLACK); cv.drawRect(mx - bwHP / 2, my - r - 14, mx + bwHP / 2, my - r - 8, p);
+                p.setColor(Color.rgb(255, 140, 0));
+                cv.drawRect(mx - bwHP / 2, my - r - 14, mx - bwHP / 2 + bwHP * (en.hp / en.maxHp), my - r - 8, p);
+            } else if (en.isDrone) {
                 float r = rBase * 1.06f;
                 cv.drawOval(mx - r * 1.1f, my + r * 0.9f, mx + r * 1.1f, my + r * 1.4f, p);
+                // CLEVER - tangan njaba BIRU DONGKER, tengah tetep KUNING
                 p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(6); p.setStrokeCap(Paint.Cap.ROUND);
-                p.setColor(Color.rgb(80, 255, 80));
+                p.setColor(Color.rgb(0, 40, 160));
                 cv.drawLine(mx - r, my, mx + r, my, p);
                 cv.drawLine(mx - r * 0.5f, my - r * 0.87f, mx + r * 0.5f, my + r * 0.87f, p);
                 cv.drawLine(mx - r * 0.5f, my + r * 0.87f, mx + r * 0.5f, my - r * 0.87f, p);
                 p.setStyle(Paint.Style.FILL);
                 float[][] tips = {{-r,0},{r,0},{-r*0.5f,-r*0.87f},{r*0.5f,r*0.87f},{-r*0.5f,r*0.87f},{r*0.5f,-r*0.87f}};
-                p.setColor(Color.rgb(120, 255, 120));
+                p.setColor(Color.rgb(0, 70, 220));
                 for (float[] tp : tips) cv.drawCircle(mx + tp[0], my + tp[1], r * 0.28f, p);
                 p.setColor(Color.YELLOW);
                 cv.drawCircle(mx, my, r * 0.38f, p);
                 p.setColor(Color.rgb(255, 200, 0));
                 cv.drawCircle(mx, my, r * 0.20f, p);
                 if (en.droneState == 1) { p.setColor(Color.YELLOW); p.setTextSize(20); p.setFakeBoldText(true); cv.drawText("<<", mx - 28, my - r - 10, p); }
+                float bwHP = 48;
+                p.setAlpha(255); p.setStyle(Paint.Style.FILL);
+                p.setColor(Color.BLACK); cv.drawRect(mx - bwHP / 2, my - r - 14, mx + bwHP / 2, my - r - 8, p);
+                p.setColor(Color.rgb(0, 70, 220));
+                cv.drawRect(mx - bwHP / 2, my - r - 14, mx - bwHP / 2 + bwHP * (en.hp / en.maxHp), my - r - 8, p);
             } else {
                 float r = rBase * 1.15f;
                 cv.drawOval(mx - r * 1.1f, my + r * 0.9f, mx + r * 1.1f, my + r * 1.4f, p);
@@ -900,13 +1009,12 @@ public class GameView extends View {
                 cv.drawCircle(mx + r * 0.75f, my - r * 0.75f, r * 0.26f, p);
                 p.setColor(Color.rgb(230, 30, 30));
                 cv.drawCircle(mx, my, r * 0.22f, p);
+                float bwHP = 36;
+                p.setAlpha(255); p.setStyle(Paint.Style.FILL);
+                p.setColor(Color.BLACK); cv.drawRect(mx - bwHP / 2, my - r - 14, mx + bwHP / 2, my - r - 8, p);
+                p.setColor(Color.GREEN);
+                cv.drawRect(mx - bwHP / 2, my - r - 14, mx - bwHP / 2 + bwHP * (en.hp / en.maxHp), my - r - 8, p);
             }
-            float bwHP = en.isDrone ? 48 : 36;
-            float rr = en.isDrone ? rBase * 1.06f : rBase * 1.15f;
-            p.setAlpha(255); p.setStyle(Paint.Style.FILL);
-            p.setColor(Color.BLACK); cv.drawRect(mx - bwHP / 2, my - rr - 14, mx + bwHP / 2, my - rr - 8, p);
-            p.setColor(en.isDrone ? Color.rgb(120, 255, 120) : Color.GREEN);
-            cv.drawRect(mx - bwHP / 2, my - rr - 14, mx - bwHP / 2 + bwHP * (en.hp / en.maxHp), my - rr - 8, p);
         }
         cv.restore();
 
@@ -917,7 +1025,7 @@ public class GameView extends View {
         cv.drawText(mapName() + " | Coin: " + coin + " | Wave " + wave + "/" + S.waveAmount + " | Drone " + spawnedInWave + "/" + S.enemyPerWave + " | Drone Down: " + enemiesKilled, 30, 58, p);
         p.setColor(lives <= 5 ? Color.RED : Color.YELLOW);
         p.setTextSize(30);
-        cv.drawText("Lives: " + lives + "  |  Drone Lolos: " + escaped + "/20  |  Clever: " + countDrones() + " | Target Clever Wave: " + cleverTargetInWave, 30, 88, p);
+        cv.drawText("Lives: " + lives + "  |  Drone Lolos: " + escaped + "/20  |  Clever: " + countDrones() + " | Sohid: " + countSohid() + " | Target Clever: " + cleverTargetInWave + " Sohid: " + sohidTargetInWave, 30, 88, p);
         if (paused) { p.setColor(Color.YELLOW); p.setTextSize(46); cv.drawText("PAUSED - Pencet RESUME", W / 2f - 220, H / 2f, p); }
         if (gameOver) { p.setColor(Color.RED); p.setTextSize(56); cv.drawText("MISSION FAILED", W / 2f - 180, H / 2f - 20, p); }
         if (victory) { p.setColor(Color.GREEN); p.setTextSize(56); cv.drawText("VICTORY! GARUDA MENANG!", W / 2f - 260, H / 2f - 20, p); }
