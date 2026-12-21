@@ -3,6 +3,7 @@ package com.example.towdef;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -40,14 +41,18 @@ public class GameView extends View {
         public static int playerInitialCoin = 700;
     }
 
-    // ===== SUARA - GENERATOR INTERNAL, ORA PERLU FILE MP3 =====
-    // Volume: Kaboom 45%, Laser 35%, MG 35%, Missile 34%
     static class SoundFX {
-        void playKaboom() { playNoise(0.45f, 350, 90); }
+        long lastMissile = 0;
+        void playKaboom() { playNoise(0.45f, 350); }
         void playLaser() { playSweep(0.35f, 1400, 250, 110); }
         void playMG() { playBurst(0.35f, 3); }
-        void playMissile() { playWhirr(0.34f, 600); }
-        void playNoise(float vol, int ms, int freqBase) {
+        void playMissile() {
+            long now = System.currentTimeMillis();
+            if (now - lastMissile < 900) return;
+            lastMissile = now;
+            playWhirr(0.34f, 700);
+        }
+        void playNoise(float vol, int ms) {
             new Thread(() -> {
                 try {
                     int sr = 22050, n = sr * ms / 1000;
@@ -58,8 +63,7 @@ public class GameView extends View {
                         buf[i] = (short) ((r.nextFloat() * 2 - 1) * 16000 * vol * decay);
                     }
                     AudioTrack t = new AudioTrack(AudioManager.STREAM_MUSIC, sr, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT, buf.length * 2, AudioTrack.MODE_STATIC);
-                    t.write(buf, 0, buf.length); t.play();
-                    Thread.sleep(ms + 20); t.release();
+                    t.write(buf, 0, buf.length); t.play(); Thread.sleep(ms + 20); t.release();
                 } catch (Exception e) { }
             }).start();
         }
@@ -99,8 +103,9 @@ public class GameView extends View {
                     short[] buf = new short[n];
                     for (int i = 0; i < n; i++) {
                         float t = (float) i / n;
-                        float f = 180 + (float) Math.sin(t * Math.PI * 4) * 120 + t * 220;
-                        buf[i] = (short) (Math.sin(2 * Math.PI * f * i / sr) * 12000 * vol * (1 - t * 0.5f));
+                        float f = 280 + (float) Math.sin(t * Math.PI) * 420 + t * 180;
+                        float env = (float) Math.sin(t * Math.PI);
+                        buf[i] = (short) (Math.sin(2 * Math.PI * f * i / sr) * 12000 * vol * env);
                     }
                     AudioTrack at = new AudioTrack(AudioManager.STREAM_MUSIC, sr, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT, buf.length * 2, AudioTrack.MODE_STATIC);
                     at.write(buf, 0, buf.length); at.play(); Thread.sleep(ms + 20); at.release();
@@ -126,13 +131,16 @@ public class GameView extends View {
     int enemiesKilled = 0;
     int lives = 20;
     int escaped = 0;
-
-    // ===== BUTTON AUTO-HIDE =====
     long lastInteract = System.currentTimeMillis();
     boolean buttonsVisible = true;
     RectF btnDot;
+    long lastSave = 0;
+    Context ctxRef;
 
-    static class Enemy { float dist; float hp; float maxHp; boolean dead; float phase; float wobbleAmp; }
+    static class Enemy {
+        float dist; float hp; float maxHp; boolean dead; float phase; float wobbleAmp;
+        boolean isDrone = false; int droneState = 0; long droneTimer = 0; float sideLane = 0;
+    }
     ArrayList<Enemy> enemies = new ArrayList<>();
     float spawnTimer = 0;
     static class Tower { int type; int level; float value; float damage; float range; long lastShot; }
@@ -159,6 +167,7 @@ public class GameView extends View {
 
     public GameView(Context c) {
         super(c);
+        ctxRef = c;
         p.setAntiAlias(true);
         try {
             maps[0] = BitmapFactory.decodeResource(c.getResources(), R.drawable.map1);
@@ -178,7 +187,59 @@ public class GameView extends View {
             towerIcons[2][2] = loadIcon(c, "missile_2");
         } catch (Exception e) { }
         pickNewMap();
+        if (!loadProgress()) { }
     }
+
+    void saveProgress() {
+        try {
+            SharedPreferences sp = ctxRef.getSharedPreferences("towdef_save", Context.MODE_PRIVATE);
+            SharedPreferences.Editor ed = sp.edit();
+            ed.putBoolean("hasSave", true);
+            ed.putInt("mapId", mapId); ed.putInt("coin", coin); ed.putInt("wave", wave);
+            ed.putInt("kills", enemiesKilled); ed.putInt("lives", lives); ed.putInt("escaped", escaped);
+            ed.putBoolean("gameOver", gameOver);
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < 20; i++) {
+                if (towers[i] == null) sb.append("x,");
+                else sb.append(towers[i].type).append(":").append(towers[i].level).append(":").append((int) towers[i].value).append(":").append((int) towers[i].damage).append(":").append((int) towers[i].range).append(",");
+            }
+            ed.putString("towers", sb.toString());
+            ed.apply();
+        } catch (Exception e) { }
+    }
+    public void saveProgressPublic() { saveProgress(); }
+    boolean loadProgress() {
+        try {
+            SharedPreferences sp = ctxRef.getSharedPreferences("towdef_save", Context.MODE_PRIVATE);
+            if (!sp.getBoolean("hasSave", false)) return false;
+            if (sp.getBoolean("gameOver", false)) return false;
+            mapId = sp.getInt("mapId", 0);
+            coin = sp.getInt("coin", S.playerInitialCoin);
+            wave = sp.getInt("wave", 1);
+            enemiesKilled = sp.getInt("kills", 0);
+            lives = sp.getInt("lives", 20);
+            escaped = sp.getInt("escaped", 0);
+            String ts = sp.getString("towers", "");
+            if (!ts.isEmpty()) {
+                String[] arr = ts.split(",");
+                for (int i = 0; i < 20 && i < arr.length; i++) {
+                    if (arr[i].equals("x")) { towers[i] = null; continue; }
+                    String[] d = arr[i].split(":");
+                    if (d.length >= 5) {
+                        Tower tw = new Tower();
+                        tw.type = Integer.parseInt(d[0]); tw.level = Integer.parseInt(d[1]);
+                        tw.value = Float.parseFloat(d[2]); tw.damage = Float.parseFloat(d[3]); tw.range = Float.parseFloat(d[4]);
+                        towers[i] = tw;
+                    }
+                }
+            }
+            return true;
+        } catch (Exception e) { return false; }
+    }
+    void clearSave() {
+        try { ctxRef.getSharedPreferences("towdef_save", Context.MODE_PRIVATE).edit().clear().apply(); } catch (Exception e) { }
+    }
+    @Override protected void onDetachedFromWindow() { saveProgress(); super.onDetachedFromWindow(); }
 
     Bitmap loadIcon(Context c, String name) {
         try {
@@ -201,6 +262,7 @@ public class GameView extends View {
         lives = 20; escaped = 0; gameOver = false; gameOverShown = false;
         zoom = 1.0f; offX = 0; offY = 0; paused = false;
         lastInteract = System.currentTimeMillis(); buttonsVisible = true;
+        clearSave();
     }
     public void restartGame() { pickNewMap(); invalidate(); }
     float sx(float wx) { return wx / WORLD_W * getWidth(); }
@@ -224,7 +286,6 @@ public class GameView extends View {
         return new float[]{ last[0], last[1], 1, 0 };
     }
 
-    // Posisi enemy + LOITER / MANUVERING - goyang tegak lurus jalur
     float[] posEnemy(Enemy en) {
         float[] base = posOnPath(Math.max(0, en.dist));
         float dx = base[2], dy = base[3];
@@ -233,7 +294,8 @@ public class GameView extends View {
         float nx = -dy / len, ny = dx / len;
         float wob = (float) Math.sin(en.dist * 0.00045f + en.phase) * en.wobbleAmp
                   + (float) Math.sin(en.dist * 0.0011f + en.phase * 2) * en.wobbleAmp * 0.4f;
-        return new float[]{ base[0] + nx * wob, base[1] + ny * wob };
+        float extra = en.isDrone ? en.sideLane : 0;
+        return new float[]{ base[0] + nx * (wob + extra), base[1] + ny * (wob + extra) };
     }
 
     float pathTotalLength() {
@@ -259,7 +321,6 @@ public class GameView extends View {
             else col = Color.rgb(150, 150, 150);
             b.parts.add(new float[]{ (float) Math.cos(ang) * sp, (float) Math.sin(ang) * sp, col, 800 + rnd.nextFloat() * 1400 });
         }
-        // Gelembung bubbly
         for (int i = 0; i < 18; i++) {
             float ang = (float) (Math.random() * Math.PI * 2);
             float d = rnd.nextFloat() * 3200;
@@ -272,6 +333,7 @@ public class GameView extends View {
     void showGameOver() {
         if (gameOverShown) return;
         gameOverShown = true;
+        clearSave();
         new AlertDialog.Builder(getContext()).setTitle("GAME OVER").setMessage("20 musuh lolos! Kamu kalah.\nKill: " + enemiesKilled + "\nMain lagi?")
             .setCancelable(false)
             .setPositiveButton("MAIN LAGI", (d, w) -> restartGame())
@@ -280,14 +342,13 @@ public class GameView extends View {
 
     RectF btnQuit, btnPause, btnSetting, btnRestart;
     boolean hit(RectF r, float x, float y) { return r != null && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; }
-
     void showQuitDialog() {
-        new AlertDialog.Builder(getContext()).setTitle("QUIT GAME?").setMessage("Yakin metu soko game?")
-            .setPositiveButton("YES", (d, w) -> ((Activity) getContext()).finish())
+        new AlertDialog.Builder(getContext()).setTitle("QUIT GAME?").setMessage("Yakin metu soko game? Progress kesimpen otomatis.")
+            .setPositiveButton("YES", (d, w) -> { saveProgress(); ((Activity) getContext()).finish(); })
             .setNegativeButton("NO", null).show();
     }
     void showRestartDialog() {
-        new AlertDialog.Builder(getContext()).setTitle("RESTART GAME?").setMessage("Yakin restart? Coin + tower balek awal.")
+        new AlertDialog.Builder(getContext()).setTitle("RESTART GAME?").setMessage("Yakin restart? Coin + tower balek awal. Save lama dihapus.")
             .setPositiveButton("SURE", (d, w) -> restartGame())
             .setNegativeButton("CANCEL", null).show();
     }
@@ -346,7 +407,7 @@ public class GameView extends View {
             coin -= price;
             Tower tw = new Tower();
             tw.type = which; tw.level = 1; tw.value = price; tw.damage = damageFor(which); tw.range = 11000; tw.lastShot = 0;
-            towers[idx] = tw; invalidate();
+            towers[idx] = tw; saveProgress(); invalidate();
         }).setNegativeButton("CANCEL", null).show();
     }
     void showTowerDialog(int idx) {
@@ -358,9 +419,10 @@ public class GameView extends View {
             .setPositiveButton("UPGRADE (" + (int) up + ")", (d, w) -> {
                 if (coin < up) { Toast.makeText(getContext(), "Coin kurang!", Toast.LENGTH_SHORT).show(); return; }
                 coin -= up; tw.value += up; tw.level++; tw.damage *= 1.39f; tw.range *= 1.39f;
-                Toast.makeText(getContext(), "Upgrade! Lv." + tw.level + " Dmg " + (int) tw.damage, Toast.LENGTH_SHORT).show(); invalidate();
+                Toast.makeText(getContext(), "Upgrade! Lv." + tw.level + " Dmg " + (int) tw.damage, Toast.LENGTH_SHORT).show();
+                saveProgress(); invalidate();
             })
-            .setNeutralButton("SELL (+" + (int) sell + ")", (d, w) -> { coin += (int) sell; towers[idx] = null; Toast.makeText(getContext(), "Didol +" + (int) sell, Toast.LENGTH_SHORT).show(); invalidate(); })
+            .setNeutralButton("SELL (+" + (int) sell + ")", (d, w) -> { coin += (int) sell; towers[idx] = null; Toast.makeText(getContext(), "Didol +" + (int) sell, Toast.LENGTH_SHORT).show(); saveProgress(); invalidate(); })
             .setNegativeButton("CANCEL", null).show();
     }
 
@@ -369,7 +431,6 @@ public class GameView extends View {
         if (!buttonsVisible) buttonsVisible = true;
         if (e.getAction() == MotionEvent.ACTION_UP && e.getPointerCount() == 1 && !isZooming) {
             float tx = e.getX(), ty = e.getY();
-            if (!buttonsVisible) { invalidate(); return true; }
             if (hit(btnDot, tx, ty)) { buttonsVisible = true; invalidate(); return true; }
             if (buttonsVisible) {
                 if (hit(btnQuit, tx, ty)) { showQuitDialog(); return true; }
@@ -402,7 +463,6 @@ public class GameView extends View {
         }
         if (e.getAction() == MotionEvent.ACTION_UP && !isZooming) {
             long now = System.currentTimeMillis();
-            // Tap dot biru = munculno button maneh - cek disik
             if (!buttonsVisible && hit(btnDot, e.getX(), e.getY())) { buttonsVisible = true; lastInteract = now; invalidate(); return true; }
             if (now - lastTapTime < 300) { zoom = 1.0f; offX = 0; offY = 0; lastTapTime = 0; invalidate(); return true; }
             lastTapTime = now;
@@ -431,14 +491,16 @@ public class GameView extends View {
         cv.drawText(txt, r.centerX() - tw / 2, r.centerY() + 12, p);
     }
 
+    int countDrones() { int c = 0; for (Enemy en : enemies) if (!en.dead && en.isDrone) c++; return c; }
+
     @Override protected void onDraw(Canvas cv) {
         super.onDraw(cv);
         int W = getWidth(), H = getHeight();
         if (W == 0 || H == 0) return;
         long nowMs = System.currentTimeMillis();
-        // Auto-hide 4 detik
         if (buttonsVisible && nowMs - lastInteract > 4000) buttonsVisible = false;
         if (gameOver) { showGameOver(); }
+        if (nowMs - lastSave > 1000 && !gameOver) { lastSave = nowMs; saveProgress(); }
 
         if (!paused && !gameOver) {
             spawnTimer += 0.016f;
@@ -448,14 +510,43 @@ public class GameView extends View {
                 spawnTimer = 0;
                 Enemy en = new Enemy();
                 en.dist = -1000 - alive * 1500;
-                en.maxHp = S.enemyBaselineStrength; en.hp = en.maxHp;
-                en.phase = rnd.nextFloat() * 6.28f; en.wobbleAmp = 800 + rnd.nextFloat() * 1200;
+                boolean wantDrone = rnd.nextFloat() < 0.18f && countDrones() < 3;
+                if (wantDrone) {
+                    en.isDrone = true;
+                    en.maxHp = S.enemyBaselineStrength * 1.8f;
+                    en.hp = en.maxHp;
+                    en.sideLane = (rnd.nextBoolean() ? 1 : -1) * (2600 + rnd.nextFloat() * 1800);
+                    en.wobbleAmp = 1600 + rnd.nextFloat() * 1200;
+                } else {
+                    en.maxHp = S.enemyBaselineStrength; en.hp = en.maxHp;
+                    en.wobbleAmp = 800 + rnd.nextFloat() * 1200;
+                }
+                en.phase = rnd.nextFloat() * 6.28f;
+                en.droneState = 0; en.droneTimer = nowMs + 1200 + rnd.nextInt(2000);
                 enemies.add(en);
             }
             float step = S.enemyWalkingSpeed * 0.36f;
             for (Enemy en : enemies) {
                 if (en.dead) continue;
-                en.dist += step;
+                if (en.isDrone) {
+                    if (en.droneState == 0 && nowMs > en.droneTimer) {
+                        en.droneState = 1;
+                        en.droneTimer = nowMs + 700 + rnd.nextInt(500);
+                    } else if (en.droneState == 1 && nowMs > en.droneTimer) {
+                        en.droneState = 2;
+                        en.sideLane = -en.sideLane;
+                        en.droneTimer = nowMs + 1500 + rnd.nextInt(2000);
+                    } else if (en.droneState == 2 && nowMs > en.droneTimer) {
+                        en.droneState = 0;
+                        en.droneTimer = nowMs + 1500 + rnd.nextInt(2500);
+                    }
+                    if (en.droneState == 1) en.dist -= step * 1.4f;
+                    else if (en.droneState == 2) en.dist += step * 1.9f;
+                    else en.dist += step * 1.15f;
+                    if (en.dist < -2000) en.dist = -2000;
+                } else {
+                    en.dist += step;
+                }
                 if (en.dist > pathTotalLength()) {
                     en.dead = true; escaped++; lives--;
                     if (lives <= 0) { lives = 0; gameOver = true; }
@@ -547,18 +638,21 @@ public class GameView extends View {
         if (maps[mapId] != null) cv.drawBitmap(maps[mapId], null, new Rect(0, 0, W, H), p);
         else { p.setColor(Color.rgb(95, 180, 70)); p.setAlpha(255); cv.drawRect(0, 0, W, H, p); }
 
-        // ===== TOWER - 30% UKURAN, FULL MATTE, NO TRANSPARAN =====
         for (int i = 0; i < 20; i++) {
             float cx = sx(slots[i][0]), cy = sy(slots[i][1]);
             float rad = W * 0.042f;
             if (towers[i] == null) {
                 p.setAlpha(255);
-                p.setColor(Color.argb(45, 255, 255, 255));
-                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2);
-                cv.drawCircle(cx, cy, rad * 0.55f, p);
+                float pr = 30;
+                p.setColor(Color.rgb(160, 60, 255));
                 p.setStyle(Paint.Style.FILL);
-                p.setColor(Color.argb(60, 255, 255, 255));
-                cv.drawCircle(cx, cy, 4, p);
+                cv.drawCircle(cx, cy, pr, p);
+                p.setColor(Color.rgb(60, 0, 110));
+                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(4);
+                cv.drawCircle(cx, cy, pr, p);
+                p.setStyle(Paint.Style.FILL);
+                p.setColor(Color.WHITE); p.setTextSize(28); p.setFakeBoldText(true);
+                cv.drawText("+", cx - 8, cy + 10, p);
             } else {
                 Tower tw = towers[i];
                 p.setAlpha(255);
@@ -566,7 +660,6 @@ public class GameView extends View {
                 cv.drawOval(cx - rad * 0.7f, cy + rad * 0.6f, cx + rad * 0.7f, cy + rad * 0.9f, p);
                 int iconIdx = tw.level <= 1 ? 0 : (tw.level == 2 ? 1 : 2);
                 Bitmap icon = towerIcons[tw.type][iconIdx];
-                // Alas matte full color ben ora transparan
                 p.setColor(Color.rgb(45, 45, 48));
                 cv.drawCircle(cx, cy, rad * 0.42f, p);
                 p.setColor(Color.WHITE); p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2);
@@ -615,16 +708,16 @@ public class GameView extends View {
             } else {
                 float ang = b.angle;
                 float dx = (float) Math.cos(ang), dy = (float) Math.sin(ang);
-                p.setAlpha(255); p.setColor(Color.rgb(255, 150, 0)); cv.drawCircle(bx - dx * 22, by - dy * 22, 9, p);
-                p.setColor(Color.YELLOW); cv.drawCircle(bx - dx * 22, by - dy * 22, 4, p);
-                p.setColor(Color.rgb(220, 220, 220)); p.setStrokeWidth(10); p.setStyle(Paint.Style.STROKE);
-                cv.drawLine(bx - dx * 18, by - dy * 18, bx + dx * 18, by + dy * 18, p);
+                float m = 0.44f;
+                p.setAlpha(255); p.setColor(Color.rgb(255, 150, 0)); cv.drawCircle(bx - dx * 22 * m, by - dy * 22 * m, 9 * m, p);
+                p.setColor(Color.YELLOW); cv.drawCircle(bx - dx * 22 * m, by - dy * 22 * m, 4 * m, p);
+                p.setColor(Color.rgb(220, 220, 220)); p.setStrokeWidth(10 * m); p.setStyle(Paint.Style.STROKE);
+                cv.drawLine(bx - dx * 18 * m, by - dy * 18 * m, bx + dx * 18 * m, by + dy * 18 * m, p);
                 p.setStyle(Paint.Style.FILL);
-                p.setColor(Color.rgb(255, 50, 50)); cv.drawCircle(bx + dx * 18, by + dy * 18, 6, p);
+                p.setColor(Color.rgb(255, 50, 50)); cv.drawCircle(bx + dx * 18 * m, by + dy * 18 * m, 6 * m, p);
             }
         }
 
-        // ===== LEDAKAN BUBBLY WAVY - TANPA TULISAN KABOOM =====
         ArrayList<Boom> keepBoom = new ArrayList<>();
         for (Boom bo : booms) {
             long age = nowMs - bo.born;
@@ -633,7 +726,6 @@ public class GameView extends View {
                 float prog = age / 650f;
                 float bx = sx(bo.x), by = sy(bo.y);
                 p.setAlpha(255);
-                // Gelombang wavy - 3 cincin mengembang karo goyang sin
                 for (int w = 0; w < 3; w++) {
                     float wr = (20 + prog * 90) + w * 22;
                     float wob = (float) Math.sin(prog * 18 + w * 2) * 4;
@@ -654,7 +746,6 @@ public class GameView extends View {
                     cv.drawCircle(px, py, pt[3] / 300 * (1 - prog) + 3, p);
                     p.setAlpha(255);
                 }
-                // Gelembung bubbly
                 for (float[] bb : bo.bubbles) {
                     float bbx = bx + sx(bb[0] * prog) - sx(0);
                     float bby = by + sy(bb[1] * prog) - sy(0) - prog * 12;
@@ -678,19 +769,34 @@ public class GameView extends View {
             p.setAlpha(255);
             p.setColor(Color.argb(60, 0, 0, 0));
             cv.drawOval(mx - r * 1.1f, my + r * 0.9f, mx + r * 1.1f, my + r * 1.4f, p);
-            p.setColor(Color.rgb(200, 60, 60)); cv.drawCircle(mx, my, r, p);
-            p.setColor(Color.WHITE);
-            cv.drawCircle(mx - r * 0.32f, my - r * 0.15f, r * 0.25f, p);
-            cv.drawCircle(mx + r * 0.32f, my - r * 0.15f, r * 0.25f, p);
-            p.setColor(Color.BLACK);
-            cv.drawCircle(mx - r * 0.32f, my - r * 0.15f, r * 0.10f, p);
-            cv.drawCircle(mx + r * 0.32f, my - r * 0.15f, r * 0.10f, p);
-            p.setColor(Color.BLACK); cv.drawRect(mx - 18, my - r - 14, mx + 18, my - r - 8, p);
-            p.setColor(Color.GREEN); cv.drawRect(mx - 18, my - r - 14, mx - 18 + 36 * (en.hp / en.maxHp), my - r - 8, p);
+            if (en.isDrone) {
+                p.setColor(Color.rgb(170, 255, 130));
+                cv.drawCircle(mx, my, r * 1.15f, p);
+                p.setColor(Color.rgb(60, 200, 80));
+                cv.drawRect(mx - r * 1.6f, my - 2, mx + r * 1.6f, my + 2, p);
+                p.setColor(Color.WHITE);
+                cv.drawCircle(mx - r * 0.32f, my - r * 0.15f, r * 0.28f, p);
+                cv.drawCircle(mx + r * 0.32f, my - r * 0.15f, r * 0.28f, p);
+                p.setColor(Color.BLACK);
+                cv.drawCircle(mx - r * 0.32f, my - r * 0.15f, r * 0.12f, p);
+                cv.drawCircle(mx + r * 0.32f, my - r * 0.15f, r * 0.12f, p);
+                if (en.droneState == 1) { p.setColor(Color.YELLOW); p.setTextSize(20); p.setFakeBoldText(true); cv.drawText("<<", mx - 28, my - r - 10, p); }
+            } else {
+                p.setColor(Color.rgb(200, 60, 60)); cv.drawCircle(mx, my, r, p);
+                p.setColor(Color.WHITE);
+                cv.drawCircle(mx - r * 0.32f, my - r * 0.15f, r * 0.25f, p);
+                cv.drawCircle(mx + r * 0.32f, my - r * 0.15f, r * 0.25f, p);
+                p.setColor(Color.BLACK);
+                cv.drawCircle(mx - r * 0.32f, my - r * 0.15f, r * 0.10f, p);
+                cv.drawCircle(mx + r * 0.32f, my - r * 0.15f, r * 0.10f, p);
+            }
+            float bwHP = en.isDrone ? 48 : 36;
+            p.setColor(Color.BLACK); cv.drawRect(mx - bwHP / 2, my - r - 14, mx + bwHP / 2, my - r - 8, p);
+            p.setColor(en.isDrone ? Color.rgb(170, 255, 130) : Color.GREEN);
+            cv.drawRect(mx - bwHP / 2, my - r - 14, mx - bwHP / 2 + bwHP * (en.hp / en.maxHp), my - r - 8, p);
         }
         cv.restore();
 
-        // ===== HUD ATAS =====
         p.setAlpha(255);
         p.setColor(Color.argb(220, 0, 0, 0));
         cv.drawRoundRect(new RectF(15, 15, W - 15, 95), 20, 20, p);
@@ -698,11 +804,10 @@ public class GameView extends View {
         cv.drawText(mapName() + " | Coin: " + coin + " | Wave " + wave + "/" + S.waveAmount + " | Kill: " + enemiesKilled, 30, 58, p);
         p.setColor(lives <= 5 ? Color.RED : Color.YELLOW);
         p.setTextSize(30);
-        cv.drawText("Lives: " + lives + "  |  Lolos: " + escaped + "/20", 30, 88, p);
+        cv.drawText("Lives: " + lives + "  |  Lolos: " + escaped + "/20  |  Drone: " + countDrones() + "/3", 30, 88, p);
         if (paused) { p.setColor(Color.YELLOW); p.setTextSize(46); cv.drawText("PAUSED - Pencet RESUME", W / 2f - 220, H / 2f, p); }
         if (gameOver) { p.setColor(Color.RED); p.setTextSize(56); cv.drawText("GAME OVER", W / 2f - 150, H / 2f - 20, p); }
 
-        // ===== BUTTON 55% + AUTO-HIDE =====
         float bw = (W - 60) / 4f * 0.55f, bh = 90 * 0.55f, by = 110;
         btnQuit = new RectF(15, by, 15 + bw, by + bh);
         btnPause = new RectF(25 + bw, by, 25 + 2 * bw, by + bh);
@@ -724,11 +829,6 @@ public class GameView extends View {
             p.setColor(Color.WHITE); p.setTextSize(28); p.setFakeBoldText(true);
             cv.drawText("...", btnDot.centerX() - 14, btnDot.centerY() + 10, p);
         }
-        p.setAlpha(255);
-        p.setColor(Color.argb(150, 0, 0, 0));
-        cv.drawRoundRect(new RectF(15, 215, W - 15, 250), 12, 12, p);
-        p.setColor(Color.WHITE); p.setTextSize(24);
-        cv.drawText("Cubit=Zoom | Geser=Pan | Tap slot=Build | Tap tower=Upgrade/Sell | Tap dot biru=Menu", 25, 240, p);
         postInvalidateDelayed(16);
     }
 }
