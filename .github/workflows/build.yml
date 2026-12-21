@@ -22,6 +22,39 @@ jobs:
         with:
           gradle-version: '8.5'
 
+      - name: Fix icon - Convert any JPG to real PNG
+        run: |
+          python3 -c "
+          from PIL import Image
+          import os, glob
+          candidates = []
+          candidates += glob.glob('app/src/main/res/mipmap-*/ic_launcher*')
+          candidates += glob.glob('app/src/main/res/mipmap-*/*.jpg')
+          candidates += glob.glob('app/src/main/res/mipmap-*/*.jpeg')
+          print('Found icon candidates:', candidates)
+          src = None
+          for f in candidates:
+              if 'ic_launcher' in f or f.endswith('.jpg') or f.endswith('.jpeg'):
+                  src = f
+                  break
+          if src is None:
+              print('No icon found, skip')
+          else:
+              print('Converting', src)
+              im = Image.open(src).convert('RGB')
+              w,h = im.size
+              s = min(w,h)
+              im = im.crop(((w-s)//2,(h-s)//2,(w+s)//2,(h+s)//2))
+              im = im.resize((512,512))
+              import shutil
+              for f in candidates:
+                  try: os.remove(f)
+                  except: pass
+              os.makedirs('app/src/main/res/mipmap-xxxhdpi', exist_ok=True)
+              im.save('app/src/main/res/mipmap-xxxhdpi/ic_launcher.png', format='PNG')
+              print('Saved real PNG to mipmap-xxxhdpi/ic_launcher.png')
+          "
+
       - name: Build Release APK
         run: gradle assembleRelease
 
