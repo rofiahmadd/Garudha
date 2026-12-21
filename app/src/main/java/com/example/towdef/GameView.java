@@ -130,7 +130,7 @@ public class GameView extends View {
     boolean victoryShown = false;
     int coin = S.playerInitialCoin;
     int wave = 1;
-    // v104 - WAVE TRACKING BENERAN
+    // START OVER - WAVE TRACKING BENERAN
     int spawnedInWave = 0;
     int cleverSpawnedInWave = 0;
     int cleverTargetInWave = 5;
@@ -235,7 +235,6 @@ public class GameView extends View {
         }
     }
 
-    // v104 - CLEVER TARGET RANDOM 3-11 PER WAVE
     void rollCleverTarget() { cleverTargetInWave = 3 + rnd.nextInt(9); cleverSpawnedInWave = 0; }
 
     void saveProgress() {
@@ -363,7 +362,7 @@ public class GameView extends View {
         if (len == 0) len = 1;
         float nx = -dy / len, ny = dx / len;
         float wob = (float) Math.sin(en.dist * 0.00045f + en.phase) * en.wobbleAmp
-                                    + (float) Math.sin(en.dist * 0.0011f + en.phase * 2) * en.wobbleAmp * 0.4f;
+                  + (float) Math.sin(en.dist * 0.0011f + en.phase * 2) * en.wobbleAmp * 0.4f;
         float extra = en.isDrone ? en.sideLane : 0;
         return new float[]{ base[0] + nx * (wob + extra), base[1] + ny * (wob + extra) };
     }
@@ -422,7 +421,7 @@ public class GameView extends View {
     RectF btnQuit, btnPause, btnSetting, btnRestart;
     boolean hit(RectF r, float x, float y) { return r != null && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; }
     void showQuitDialog() {
-        new AlertDialog.Builder(getContext()).setTitle("QUIT MISSION?").setMessage("Yakin keluar? Progress kesimpen otomatis, besok resume lagi. Link Google Play Games: segera hadir di v101.")
+        new AlertDialog.Builder(getContext()).setTitle("QUIT MISSION?").setMessage("Yakin keluar? Progress kesimpen otomatis, besok resume lagi.")
             .setPositiveButton("YES", (d, w) -> { saveProgress(); ((Activity) getContext()).finish(); })
             .setNegativeButton("NO", null).show();
     }
@@ -493,7 +492,7 @@ public class GameView extends View {
         Tower tw = towers[idx]; if (tw == null) return;
         float up = tw.value * 1.26f, sell = tw.value * 0.78f;
         String msg = towerName(tw.type) + " Lv." + tw.level + "\nNilai: " + (int) tw.value + "\nDamage: " + (int) tw.damage + " | Range: " + (int) tw.range
-                        + "\n\nUPGRADE cost: " + (int) up + " coin -> Damage, Range, Power x1.39\nSELL dapat: " + (int) sell + " coin (78%)";
+            + "\n\nUPGRADE cost: " + (int) up + " coin -> Damage, Range, Power x1.39\nSELL dapat: " + (int) sell + " coin (78%)";
         new AlertDialog.Builder(getContext()).setTitle("Interceptor - Upgrade / Sell").setMessage(msg)
             .setPositiveButton("UPGRADE (" + (int) up + ")", (d, w) -> {
                 if (coin < up) { Toast.makeText(getContext(), "Coin kurang!", Toast.LENGTH_SHORT).show(); return; }
@@ -585,13 +584,11 @@ public class GameView extends View {
 
         if (!paused && !gameOver && !victory) {
             spawnTimer += 0.016f;
-            // v104 - SPAWN PER WAVE BENERAN: mung spawn nek spawnedInWave < enemyPerWave
             if (spawnedInWave < S.enemyPerWave && spawnTimer > 0.8f && countAlive() < S.enemyPerWave) {
                 spawnTimer = 0;
                 spawnedInWave++;
                 Enemy en = new Enemy();
                 en.dist = -1000 - countAlive() * 1500;
-                // CLEVER RANDOM 3-11 PER WAVE - peluang clever naik nek isih kurang soko target
                 int remainingSlots = S.enemyPerWave - spawnedInWave;
                 int cleverStillNeeded = cleverTargetInWave - cleverSpawnedInWave;
                 boolean wantDrone = false;
@@ -614,7 +611,6 @@ public class GameView extends View {
                 en.droneState = 0; en.droneTimer = nowMs + 1200 + rnd.nextInt(2000);
                 enemies.add(en);
             }
-            // v104 - CEK WAVE RAMPUNG: wis dirilis kabeh + ora ono sing urip
             if (spawnedInWave >= S.enemyPerWave && countAlive() == 0) {
                 if (wave >= S.waveAmount) {
                     victory = true;
@@ -743,7 +739,7 @@ public class GameView extends View {
             float cx = sx(slots[i][0]), cy = sy(slots[i][1]);
             float rad = W * 0.042f;
             if (towers[i] == null) {
-                // v104 PLACEHOLDER - 70% soko v103 (16.5 -> 11.5), TRANSPARENCY 25% (alpha 64)
+                // PLACEHOLDER - 70% soko current v103 (16.5 -> 11.5), TRANSPARENCY 25% (alpha 64)
                 p.setAlpha(64);
                 float pr = 30 * 0.55f * 0.70f;
                 p.setColor(Color.rgb(30, 120, 255));
