@@ -126,8 +126,14 @@ public class GameView extends View {
     boolean paused = false;
     boolean gameOver = false;
     boolean gameOverShown = false;
+    boolean victory = false;
+    boolean victoryShown = false;
     int coin = S.playerInitialCoin;
     int wave = 1;
+    // v104 - WAVE TRACKING BENERAN
+    int spawnedInWave = 0;
+    int cleverSpawnedInWave = 0;
+    int cleverTargetInWave = 5;
     int enemiesKilled = 0;
     int lives = 20;
     int escaped = 0;
@@ -229,14 +235,21 @@ public class GameView extends View {
         }
     }
 
+    // v104 - CLEVER TARGET RANDOM 3-11 PER WAVE
+    void rollCleverTarget() { cleverTargetInWave = 3 + rnd.nextInt(9); cleverSpawnedInWave = 0; }
+
     void saveProgress() {
         try {
             SharedPreferences sp = ctxRef.getSharedPreferences("garudha_save", Context.MODE_PRIVATE);
             SharedPreferences.Editor ed = sp.edit();
             ed.putBoolean("hasSave", true);
             ed.putInt("mapId", mapId); ed.putInt("coin", coin); ed.putInt("wave", wave);
+            ed.putInt("spawnedInWave", spawnedInWave);
+            ed.putInt("cleverSpawned", cleverSpawnedInWave);
+            ed.putInt("cleverTarget", cleverTargetInWave);
             ed.putInt("kills", enemiesKilled); ed.putInt("lives", lives); ed.putInt("escaped", escaped);
             ed.putBoolean("gameOver", gameOver);
+            ed.putBoolean("victory", victory);
             StringBuilder sb = new StringBuilder();
             for (int i = 0; i < 20; i++) {
                 if (towers[i] == null) sb.append("x,");
@@ -255,9 +268,13 @@ public class GameView extends View {
             SharedPreferences sp = ctxRef.getSharedPreferences("garudha_save", Context.MODE_PRIVATE);
             if (!sp.getBoolean("hasSave", false)) return false;
             if (sp.getBoolean("gameOver", false)) return false;
+            if (sp.getBoolean("victory", false)) return false;
             mapId = sp.getInt("mapId", 0);
             coin = sp.getInt("coin", S.playerInitialCoin);
             wave = sp.getInt("wave", 1);
+            spawnedInWave = sp.getInt("spawnedInWave", 0);
+            cleverSpawnedInWave = sp.getInt("cleverSpawned", 0);
+            cleverTargetInWave = sp.getInt("cleverTarget", 5);
             enemiesKilled = sp.getInt("kills", 0);
             lives = sp.getInt("lives", 20);
             escaped = sp.getInt("escaped", 0);
@@ -307,10 +324,12 @@ public class GameView extends View {
     public void pickNewMap() {
         mapId = rnd.nextInt(4);
         randomizeSlots();
+        rollCleverTarget();
         enemies.clear(); bullets.clear(); beams.clear(); booms.clear();
         for (int i = 0; i < 20; i++) towers[i] = null;
-        coin = S.playerInitialCoin; wave = 1; enemiesKilled = 0; spawnTimer = 0;
+        coin = S.playerInitialCoin; wave = 1; spawnedInWave = 0; enemiesKilled = 0; spawnTimer = 0;
         lives = 20; escaped = 0; gameOver = false; gameOverShown = false;
+        victory = false; victoryShown = false;
         zoom = 1.0f; offX = 0; offY = 0; paused = false;
         lastInteract = System.currentTimeMillis(); buttonsVisible = true;
         clearSave();
@@ -344,7 +363,7 @@ public class GameView extends View {
         if (len == 0) len = 1;
         float nx = -dy / len, ny = dx / len;
         float wob = (float) Math.sin(en.dist * 0.00045f + en.phase) * en.wobbleAmp
-                  + (float) Math.sin(en.dist * 0.0011f + en.phase * 2) * en.wobbleAmp * 0.4f;
+                                    + (float) Math.sin(en.dist * 0.0011f + en.phase * 2) * en.wobbleAmp * 0.4f;
         float extra = en.isDrone ? en.sideLane : 0;
         return new float[]{ base[0] + nx * (wob + extra), base[1] + ny * (wob + extra) };
     }
@@ -386,6 +405,15 @@ public class GameView extends View {
         gameOverShown = true;
         clearSave();
         new AlertDialog.Builder(getContext()).setTitle("MISSION FAILED").setMessage("20 drone musuh lolos! Pertahanan jebol.\nDrone dihancurkan: " + enemiesKilled + "\nMain lagi?")
+            .setCancelable(false)
+            .setPositiveButton("MAIN LAGI", (d, w) -> restartGame())
+            .setNegativeButton("QUIT", (d, w) -> ((Activity) getContext()).finish()).show();
+    }
+    void showVictory() {
+        if (victoryShown) return;
+        victoryShown = true;
+        clearSave();
+        new AlertDialog.Builder(getContext()).setTitle("VICTORY! GARUDA MENANG!").setMessage("Kabeh " + S.waveAmount + " wave kelar! " + S.enemyPerWave * S.waveAmount + " drone dirilis.\nDrone dihancurkan: " + enemiesKilled + "\nDrone lolos: " + escaped + "\n\nMain lagi map anyar?")
             .setCancelable(false)
             .setPositiveButton("MAIN LAGI", (d, w) -> restartGame())
             .setNegativeButton("QUIT", (d, w) -> ((Activity) getContext()).finish()).show();
@@ -465,7 +493,7 @@ public class GameView extends View {
         Tower tw = towers[idx]; if (tw == null) return;
         float up = tw.value * 1.26f, sell = tw.value * 0.78f;
         String msg = towerName(tw.type) + " Lv." + tw.level + "\nNilai: " + (int) tw.value + "\nDamage: " + (int) tw.damage + " | Range: " + (int) tw.range
-            + "\n\nUPGRADE cost: " + (int) up + " coin -> Damage, Range, Power x1.39\nSELL dapat: " + (int) sell + " coin (78%)";
+                        + "\n\nUPGRADE cost: " + (int) up + " coin -> Damage, Range, Power x1.39\nSELL dapat: " + (int) sell + " coin (78%)";
         new AlertDialog.Builder(getContext()).setTitle("Interceptor - Upgrade / Sell").setMessage(msg)
             .setPositiveButton("UPGRADE (" + (int) up + ")", (d, w) -> {
                 if (coin < up) { Toast.makeText(getContext(), "Coin kurang!", Toast.LENGTH_SHORT).show(); return; }
@@ -543,6 +571,7 @@ public class GameView extends View {
     }
 
     int countDrones() { int c = 0; for (Enemy en : enemies) if (!en.dead && en.isDrone) c++; return c; }
+    int countAlive() { int c = 0; for (Enemy en : enemies) if (!en.dead) c++; return c; }
 
     @Override protected void onDraw(Canvas cv) {
         super.onDraw(cv);
@@ -551,18 +580,27 @@ public class GameView extends View {
         long nowMs = System.currentTimeMillis();
         if (buttonsVisible && nowMs - lastInteract > 4000) buttonsVisible = false;
         if (gameOver) { showGameOver(); }
-        if (nowMs - lastSave > 1000 && !gameOver) { lastSave = nowMs; saveProgress(); }
+        if (victory) { showVictory(); }
+        if (nowMs - lastSave > 1000 && !gameOver && !victory) { lastSave = nowMs; saveProgress(); }
 
-        if (!paused && !gameOver) {
+        if (!paused && !gameOver && !victory) {
             spawnTimer += 0.016f;
-            int alive = 0;
-            for (Enemy en : enemies) if (!en.dead) alive++;
-            if (wave <= S.waveAmount && spawnTimer > 0.8f && alive < S.enemyPerWave) {
+            // v104 - SPAWN PER WAVE BENERAN: mung spawn nek spawnedInWave < enemyPerWave
+            if (spawnedInWave < S.enemyPerWave && spawnTimer > 0.8f && countAlive() < S.enemyPerWave) {
                 spawnTimer = 0;
+                spawnedInWave++;
                 Enemy en = new Enemy();
-                en.dist = -1000 - alive * 1500;
-                boolean wantDrone = rnd.nextFloat() < 0.18f && countDrones() < 3;
+                en.dist = -1000 - countAlive() * 1500;
+                // CLEVER RANDOM 3-11 PER WAVE - peluang clever naik nek isih kurang soko target
+                int remainingSlots = S.enemyPerWave - spawnedInWave;
+                int cleverStillNeeded = cleverTargetInWave - cleverSpawnedInWave;
+                boolean wantDrone = false;
+                if (cleverStillNeeded > 0) {
+                    if (remainingSlots <= cleverStillNeeded) wantDrone = true;
+                    else if (rnd.nextFloat() < 0.45f) wantDrone = true;
+                }
                 if (wantDrone) {
+                    cleverSpawnedInWave++;
                     en.isDrone = true;
                     en.maxHp = S.enemyBaselineStrength * 1.8f;
                     en.hp = en.maxHp;
@@ -575,6 +613,18 @@ public class GameView extends View {
                 en.phase = rnd.nextFloat() * 6.28f;
                 en.droneState = 0; en.droneTimer = nowMs + 1200 + rnd.nextInt(2000);
                 enemies.add(en);
+            }
+            // v104 - CEK WAVE RAMPUNG: wis dirilis kabeh + ora ono sing urip
+            if (spawnedInWave >= S.enemyPerWave && countAlive() == 0) {
+                if (wave >= S.waveAmount) {
+                    victory = true;
+                } else {
+                    wave++;
+                    spawnedInWave = 0;
+                    rollCleverTarget();
+                    spawnTimer = -2.0f;
+                    Toast.makeText(getContext(), "WAVE " + wave + "/" + S.waveAmount + " - Clever: " + cleverTargetInWave + " drone!", Toast.LENGTH_SHORT).show();
+                }
             }
             float step = S.enemyWalkingSpeed * 0.36f;
             for (Enemy en : enemies) {
@@ -693,19 +743,19 @@ public class GameView extends View {
             float cx = sx(slots[i][0]), cy = sy(slots[i][1]);
             float rad = W * 0.042f;
             if (towers[i] == null) {
-                // v103 PLACEHOLDER - SIZE 55% (30 -> 16.5), TRANSPARENCY 64% (alpha 163)
-                p.setAlpha(163);
-                float pr = 30 * 0.55f;
+                // v104 PLACEHOLDER - 70% soko v103 (16.5 -> 11.5), TRANSPARENCY 25% (alpha 64)
+                p.setAlpha(64);
+                float pr = 30 * 0.55f * 0.70f;
                 p.setColor(Color.rgb(30, 120, 255));
                 p.setStyle(Paint.Style.FILL);
                 cv.drawCircle(cx, cy, pr, p);
                 p.setColor(Color.rgb(0, 30, 110));
-                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2);
+                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(1.5f);
                 cv.drawCircle(cx, cy, pr, p);
                 p.setStyle(Paint.Style.FILL);
-                p.setAlpha(163);
-                p.setColor(Color.WHITE); p.setTextSize(28 * 0.55f); p.setFakeBoldText(true);
-                cv.drawText("+", cx - 4, cy + 5, p);
+                p.setAlpha(64);
+                p.setColor(Color.WHITE); p.setTextSize(28 * 0.55f * 0.70f); p.setFakeBoldText(true);
+                cv.drawText("+", cx - 3, cy + 4, p);
                 p.setAlpha(255);
             } else {
                 Tower tw = towers[i];
@@ -815,7 +865,6 @@ public class GameView extends View {
         }
         booms = keepBoom;
 
-        // v103 - DRONE SHAPES BARU
         float rBase = 11.2f;
         for (Enemy en : enemies) {
             if (en.dead) continue;
@@ -826,7 +875,6 @@ public class GameView extends View {
             if (en.isDrone) {
                 float r = rBase * 1.06f;
                 cv.drawOval(mx - r * 1.1f, my + r * 0.9f, mx + r * 1.1f, my + r * 1.4f, p);
-                // CLEVER DRONE - BIG * ASTERISK - 3 GARIS, UJUNG IJO TERANG, TENGAH KUNING
                 p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(6); p.setStrokeCap(Paint.Cap.ROUND);
                 p.setColor(Color.rgb(80, 255, 80));
                 cv.drawLine(mx - r, my, mx + r, my, p);
@@ -844,7 +892,6 @@ public class GameView extends View {
             } else {
                 float r = rBase * 1.15f;
                 cv.drawOval(mx - r * 1.1f, my + r * 0.9f, mx + r * 1.1f, my + r * 1.4f, p);
-                // REGULAR DRONE - X ABANG + 4 UJUNG PUTIH
                 p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(7); p.setStrokeCap(Paint.Cap.ROUND);
                 p.setColor(Color.rgb(230, 30, 30));
                 cv.drawLine(mx - r * 0.75f, my - r * 0.75f, mx + r * 0.75f, my + r * 0.75f, p);
@@ -871,12 +918,13 @@ public class GameView extends View {
         p.setColor(Color.argb(220, 0, 0, 0));
         cv.drawRoundRect(new RectF(15, 15, W - 15, 95), 20, 20, p);
         p.setColor(Color.WHITE); p.setTextSize(32); p.setFakeBoldText(true);
-        cv.drawText(mapName() + " | Coin: " + coin + " | Wave " + wave + "/" + S.waveAmount + " | Drone Down: " + enemiesKilled, 30, 58, p);
+        cv.drawText(mapName() + " | Coin: " + coin + " | Wave " + wave + "/" + S.waveAmount + " | Drone " + spawnedInWave + "/" + S.enemyPerWave + " | Drone Down: " + enemiesKilled, 30, 58, p);
         p.setColor(lives <= 5 ? Color.RED : Color.YELLOW);
         p.setTextSize(30);
-        cv.drawText("Lives: " + lives + "  |  Drone Lolos: " + escaped + "/20  |  Clever Drone: " + countDrones() + "/3", 30, 88, p);
+        cv.drawText("Lives: " + lives + "  |  Drone Lolos: " + escaped + "/20  |  Clever: " + countDrones() + " | Target Clever Wave: " + cleverTargetInWave, 30, 88, p);
         if (paused) { p.setColor(Color.YELLOW); p.setTextSize(46); cv.drawText("PAUSED - Pencet RESUME", W / 2f - 220, H / 2f, p); }
         if (gameOver) { p.setColor(Color.RED); p.setTextSize(56); cv.drawText("MISSION FAILED", W / 2f - 180, H / 2f - 20, p); }
+        if (victory) { p.setColor(Color.GREEN); p.setTextSize(56); cv.drawText("VICTORY! GARUDA MENANG!", W / 2f - 260, H / 2f - 20, p); }
 
         float bw = (W - 60) / 4f * 0.55f, bh = 90 * 0.55f, by = 110;
         btnQuit = new RectF(15, by, 15 + bw, by + bh);
