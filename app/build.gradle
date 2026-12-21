@@ -1,19 +1,16 @@
 plugins {
     id 'com.android.application'
 }
-
 android {
     namespace 'com.example.towdef'
     compileSdk 34
-
     defaultConfig {
         applicationId "com.example.towdef"
         minSdk 24
         targetSdk 34
-        versionCode 187
-        versionName "187"
+        versionCode 100
+        versionName "100"
     }
-
     signingConfigs {
         release {
             storeFile file("debug.keystore")
@@ -22,22 +19,19 @@ android {
             keyPassword "android"
         }
     }
-
     buildTypes {
         release {
             minifyEnabled false
             signingConfig signingConfigs.release
         }
     }
-
     applicationVariants.all { variant ->
         variant.outputs.all { output ->
             if (variant.buildType.name == "release") {
-                outputFileName = "Towdef v187.apk"
+                outputFileName = "garudha v100.apk"
             }
         }
     }
-
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_1_8
         targetCompatibility JavaVersion.VERSION_1_8
