@@ -1,78 +1,69 @@
 name: Build APK
-
 on:
   push:
     branches: [ main ]
   workflow_dispatch:
-
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           java-version: '17'
           distribution: 'temurin'
-
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: '8.5'
-
-      - name: Install Pillow for icon convert
+      - name: Install Pillow
         run: pip install Pillow
-
-      - name: Fix icon - Convert any JPG to real PNG
+      - name: Fix maps and icon - Convert JPG to PNG
         run: |
           python3 -c "
           from PIL import Image
           import os, glob
-          candidates = []
-          candidates += glob.glob('app/src/main/res/mipmap-*/ic_launcher*')
-          candidates += glob.glob('app/src/main/res/mipmap-*/*.jpg')
-          candidates += glob.glob('app/src/main/res/mipmap-*/*.jpeg')
-          print('Found icon candidates:', candidates)
+          for i in [1,2,3,4]:
+              for ext in ['jpg','jpeg','png','webp']:
+                  p = f'app/src/main/res/drawable/map{i}.{ext}'
+                  if os.path.exists(p):
+                      im = Image.open(p).convert('RGB')
+                      im.save(f'app/src/main/res/drawable/map{i}.png', format='PNG')
+                      if ext != 'png':
+                          os.remove(p)
+                      print('Converted map', i)
+          cands = glob.glob('app/src/main/res/mipmap-*/ic_launcher*') + glob.glob('app/src/main/res/mipmap-*/*.jpg') + glob.glob('app/src/main/res/mipmap-*/*.jpeg')
           src = None
-          for f in candidates:
+          for f in cands:
               if 'ic_launcher' in f or f.endswith('.jpg') or f.endswith('.jpeg'):
                   src = f
                   break
-          if src is None:
-              print('No icon found, skip')
-          else:
-              print('Converting', src)
+          if src:
               im = Image.open(src).convert('RGB')
               w,h = im.size
               s = min(w,h)
               im = im.crop(((w-s)//2,(h-s)//2,(w+s)//2,(h+s)//2))
               im = im.resize((512,512))
-              for f in candidates:
+              for f in cands:
                   try: os.remove(f)
                   except: pass
               os.makedirs('app/src/main/res/mipmap-xxxhdpi', exist_ok=True)
               im.save('app/src/main/res/mipmap-xxxhdpi/ic_launcher.png', format='PNG')
-              print('Saved real PNG to mipmap-xxxhdpi/ic_launcher.png')
+              print('Saved icon PNG')
           "
-
-      - name: Generate debug keystore for signing
+      - name: Generate debug keystore
         run: |
           keytool -genkeypair -v -keystore app/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-
       - name: Build Signed Release APK
         run: gradle assembleRelease
-
-      - name: Find APK and rename to Towdef v187.apk
+      - name: Rename to garudha v100.apk
         run: |
-          find app/build/outputs/apk -name "*.apk" -type f
           mkdir -p out
-          cp app/build/outputs/apk/release/*.apk "out/Towdef v187.apk"
+          cp app/build/outputs/apk/release/*.apk "out/garudha v100.apk"
           ls -lh out/
-
-      - name: Upload Towdef v187.apk
+      - name: Upload garudha v100.apk
         uses: actions/upload-artifact@v4
         with:
-          name: Towdef v187
-          path: out/Towdef v187.apk
+          name: garudha v100
+          path: out/garudha v100.apk
