@@ -10,15 +10,40 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           java-version: '17'
           distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.5'
+
+      - name: Make gradlew executable if exists
+        run: |
+          if [ -f ./gradlew ]; then chmod +x ./gradlew; fi
+          ls -la
+
       - name: Build Release APK
-        run: ./gradlew assembleRelease
+        run: |
+          if [ -f ./gradlew ]; then
+            ./gradlew assembleRelease
+          else
+            gradle assembleRelease
+          fi
+
+      - name: Find APK and rename to Towdef v187.apk
+        run: |
+          find app/build/outputs/apk -name "*.apk" -type f
+          mkdir -p out
+          cp app/build/outputs/apk/release/*.apk "out/Towdef v187.apk" || cp $(find app/build/outputs/apk -name "*.apk" | head -n 1) "out/Towdef v187.apk"
+          ls -lh out/
+
       - name: Upload Towdef v187.apk
         uses: actions/upload-artifact@v4
         with:
           name: Towdef v187
-          path: app/build/outputs/apk/release/Towdef v187.apk
+          path: out/Towdef v187.apk
