@@ -55,15 +55,19 @@ jobs:
       - name: Generate debug keystore
         run: |
           keytool -genkeypair -v -keystore app/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-      - name: Build Signed Release APK
-        run: gradle assembleRelease
-      - name: Rename to garudha v100.apk
+      - name: Build Signed Release APK with Retry
+        run: |
+          for i in 1 2 3; do
+            echo "Build attempt $i"
+            gradle assembleRelease --refresh-dependencies && break || sleep 60
+          done
+      - name: Rename to Garudha v103.apk
         run: |
           mkdir -p out
-          cp app/build/outputs/apk/release/*.apk "out/garudha v100.apk"
+          cp app/build/outputs/apk/release/*.apk "out/Garudha v103.apk"
           ls -lh out/
-      - name: Upload garudha v100.apk
+      - name: Upload Garudha v103.apk
         uses: actions/upload-artifact@v4
         with:
-          name: garudha v100
-          path: out/garudha v100.apk
+          name: Garudha v103
+          path: out/Garudha v103.apk
