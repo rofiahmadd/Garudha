@@ -7,7 +7,7 @@
         android:roundIcon="@mipmap/ic_launcher"
         android:label="TowDefense"
         android:supportsRtl="true"
-        android:theme="@style/Theme.TowDefense">
+        android:theme="@style/Theme.AppCompat.Light.NoActionBar">
         <activity
             android:name=".MainActivity"
             android:exported="true"
