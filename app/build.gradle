@@ -8,8 +8,8 @@ android {
         applicationId "com.garuda.dronewars"
         minSdk 24
         targetSdk 34
-        versionCode 101
-        versionName "101"
+        versionCode 103
+        versionName "103"
     }
     signingConfigs {
         release {
@@ -28,7 +28,7 @@ android {
     applicationVariants.all { variant ->
         variant.outputs.all { output ->
             if (variant.buildType.name == "release") {
-                outputFileName = "garudha v101.apk"
+                outputFileName = "Garudha v103.apk"
             }
         }
     }
