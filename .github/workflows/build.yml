@@ -7,19 +7,19 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - name: Set up JDK 17
+            - uses: actions/checkout@v4
+            - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           java-version: '17'
           distribution: 'temurin'
-      - name: Setup Gradle
+            - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: '8.5'
-      - name: Install Pillow
+            - name: Install Pillow
         run: pip install Pillow
-      - name: Fix maps and icon - Convert JPG to PNG
+            - name: Fix maps and icon - Convert JPG to PNG
         run: |
           python3 -c "
           from PIL import Image
@@ -52,22 +52,22 @@ jobs:
               im.save('app/src/main/res/mipmap-xxxhdpi/ic_launcher.png', format='PNG')
               print('Saved icon PNG')
           "
-      - name: Generate debug keystore
+            - name: Generate debug keystore
         run: |
           keytool -genkeypair -v -keystore app/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-      - name: Build Signed Release APK with Retry
+            - name: Build Signed Release APK with Retry
         run: |
           for i in 1 2 3; do
             echo "Build attempt $i"
             gradle assembleRelease --refresh-dependencies && break || sleep 60
           done
-      - name: Rename to Garudha v103.apk
+            - name: Rename to Garudha v104.apk
         run: |
           mkdir -p out
-          cp app/build/outputs/apk/release/*.apk "out/Garudha v103.apk"
+          cp app/build/outputs/apk/release/*.apk "out/Garudha v104.apk"
           ls -lh out/
-      - name: Upload Garudha v103.apk
+            - name: Upload Garudha v104.apk
         uses: actions/upload-artifact@v4
         with:
-          name: Garudha v103
-          path: out/Garudha v103.apk
+          name: Garudha v104
+          path: out/Garudha v104.apk
