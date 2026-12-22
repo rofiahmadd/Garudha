@@ -111,11 +111,18 @@ public class GameView extends View {
                 }).start();
             }
         }
+        // MISSILE LAUNCH - VERSI REALISTIS, ORA NGUNGIK MANEH
+        // Ora ono sweep naik 200->900Hz. Isine: BLEDGAS awal + GEMURUH rendah + WUUSH angin
         void playMissile() {
             long now = System.currentTimeMillis();
             if (now - lastMissile < 900) return; lastMissile = now;
-            tone(1, 0.35f, 200, 900, 700, 0.3f);
-            noise(0.2f, 500, 600);
+            // 1. Bledugas awal - cetak pendek, koyok penyalaan roket
+            noise(0.55f, 120, 1200);
+            // 2. Gemuruh mesin - bass rendah, tetep neng ngisor, ORA munggah
+            tone(0, 0.85f, 65, 42, 850, 0.02f);
+            tone(1, 0.25f, 110, 75, 700, 0.05f);
+            // 3. Wush angin - noise disaring rendah, suwe, koyok roket mabur adoh
+            noise(0.38f, 800, 350);
         }
         void playBuild() { tone(1, 0.4f, 220, 110, 130, 0.02f); noise(0.3f, 80, 700); }
         void playUpgrade() { tone(0, 0.4f, 520, 520, 100, 0.05f); tone(0, 0.4f, 780, 780, 140, 0.05f); }
