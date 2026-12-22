@@ -60,6 +60,10 @@ public class GameView extends View {
         public static float laserZapLife() { return missileEndurance * 0.09f; }
         public static float enemyBulletLife() { return missileEndurance * 0.24f; }
         public static float enemyBulletDamage() { return bulletDamage * 0.03f; }
+        // Drone HP anyar
+        public static float basicHp() { return towerHealth * 0.32f; }
+        public static float cleverHp() { return towerHealth * 0.65f; }
+        public static float sohidHp() { return towerHealth * 0.52f; }
         public static void resetToDefaults() {
             towerHealth = 1000; bulletDamage = 500; basicTowerPrice = 1000;
             gameSpeed = 1.0f; missileEndurance = 14.3f; playerInitialCoin = 12000;
@@ -217,6 +221,10 @@ public class GameView extends View {
         float sohidAngleDeg;
         float speedFactor = 1f;
         long shootTimer = 0;
+        float dodgeOffset = 0;
+        int bombsLeft = 2;
+        long waitTimer = 0;
+        boolean isWaiting = false;
     }
     ArrayList<Enemy> enemies = new ArrayList<>();
     float spawnTimer = 0;
@@ -394,12 +402,13 @@ public class GameView extends View {
         en.sohidAngleDeg = pickSohidAngle();
         en.angle = (float) Math.toRadians(en.sohidAngleDeg);
         en.speedMult = 1.0f;
-        en.speedFactor = 0.76f + rnd.nextFloat() * (3.10f - 0.76f);
+        en.speedFactor = 1.45f + rnd.nextFloat() * (3.10f - 1.45f);
         en.turnsLeft = 3 + rnd.nextInt(5);
         en.distToNextTurn = 9000 + rnd.nextFloat() * 9000;
-        en.maxHp = S.towerHealth * 0.25f;
+        en.maxHp = S.sohidHp();
         en.hp = en.maxHp;
         en.phase = rnd.nextFloat() * 6.28f;
+        en.waitTimer = System.currentTimeMillis() + 1500 + rnd.nextInt(2500);
         return en;
     }
     Enemy findNewTargetForMissile(Bullet b) {
@@ -576,6 +585,8 @@ public class GameView extends View {
         if (en.isDrone) {
             float curve = (float) Math.sin(en.dist * 0.00012f + en.curvePhase) * 900f;
             extra = en.smoothLane + curve;
+        } else {
+            extra = en.dodgeOffset;
         }
         return new float[]{ base[0] + nx * (wob + extra), base[1] + ny * (wob + extra) };
     }
@@ -856,18 +867,19 @@ public class GameView extends View {
                 if (wantDrone) {
                     cleverSpawnedInWave++;
                     en.isDrone = true;
-                    en.maxHp = S.towerHealth * 0.45f;
+                    en.maxHp = S.cleverHp();
                     en.hp = en.maxHp;
-                    en.speedFactor = 0.56f + rnd.nextFloat() * (1.10f - 0.56f);
+                    en.speedFactor = 0.86f + rnd.nextFloat() * (2.10f - 0.86f);
                     en.sideLane = (rnd.nextBoolean() ? 1 : -1) * (2600 + rnd.nextFloat() * 1800);
                     en.smoothLane = en.sideLane; en.targetLane = en.sideLane;
                     en.curvePhase = rnd.nextFloat() * 6.28f;
                     en.hasBomb = true;
+                    en.bombsLeft = 2;
                     en.bombTimer = nowMs + 2000 + rnd.nextInt(4000);
                     en.wobbleAmp = 1600 + rnd.nextFloat() * 1200;
                 } else {
-                    en.maxHp = S.towerHealth * 0.35f; en.hp = en.maxHp;
-                    en.speedFactor = 0.56f + rnd.nextFloat() * (0.80f - 0.56f);
+                    en.maxHp = S.basicHp(); en.hp = en.maxHp;
+                    en.speedFactor = 0.76f + rnd.nextFloat() * (1.30f - 0.76f);
                     en.wobbleAmp = 800 + rnd.nextFloat() * 1200;
                 }
                 en.phase = rnd.nextFloat() * 6.28f;
@@ -899,7 +911,17 @@ public class GameView extends View {
                 if (en.dead) continue;
                 float step = stepBase * en.speedFactor;
                 if (en.isSohid) {
-                    float spd = step;
+                    // Sohid: ngenteni sedetik, terus ngebut golek rute aman
+                    if (!en.isWaiting && nowMs > en.waitTimer) {
+                        en.isWaiting = true;
+                        en.waitTimer = nowMs + 500 + rnd.nextInt(500);
+                    } else if (en.isWaiting && nowMs > en.waitTimer) {
+                        en.isWaiting = false;
+                        en.waitTimer = nowMs + 2500 + rnd.nextInt(3000);
+                        en.sohidAngleDeg = pickSohidAngle();
+                        en.angle = (float) Math.toRadians(en.sohidAngleDeg);
+                    }
+                    float spd = en.isWaiting ? 0 : step;
                     en.sx += (float) Math.cos(en.angle) * spd;
                     en.sy += (float) Math.sin(en.angle) * spd;
                     en.distToNextTurn -= spd;
@@ -934,35 +956,56 @@ public class GameView extends View {
                     else if (en.droneState == 2) en.dist += step * 1.9f;
                     else en.dist += step * 1.15f;
                     if (en.dist < -2000) en.dist = -2000;
-                    if (en.hasBomb && nowMs > en.bombTimer) {
-                        int bestIdx = -1; float bestD = 99999999f;
+                    // Clever: 2 bom per serangan, rate 80%, bar entek reload iso nyerang meneh
+                    if (nowMs > en.bombTimer) {
                         float[] ep = posEnemy(en);
                         float detect = S.detectionRange * 0.66f;
+                        int bestIdx = -1; float bestD = 99999999f;
                         for (int ti = 0; ti < 20; ti++) {
                             if (towers[ti] == null) continue;
                             float dx = slots[ti][0] - ep[0], dy = slots[ti][1] - ep[1];
                             float d = dx * dx + dy * dy;
                             if (d < bestD) { bestD = d; bestIdx = ti; }
                         }
-                        if (bestIdx >= 0 && bestD < detect * detect) {
-                            en.hasBomb = false;
+                        if (bestIdx >= 0 && bestD < detect * detect && en.bombsLeft > 0) {
+                            en.bombsLeft--;
                             CBomb cb = new CBomb();
                             cb.x = ep[0]; cb.y = ep[1]; cb.towerIdx = bestIdx;
                             cb.tx = slots[bestIdx][0]; cb.ty = slots[bestIdx][1]; cb.speed = 18000 * S.gameSpeed;
                             cb.dmg = S.bulletDamage * (0.23f + rnd.nextFloat() * (0.77f - 0.23f));
                             cBombs.add(cb);
                             sfx.playBomb();
+                            if (en.bombsLeft > 0) {
+                                en.bombTimer = nowMs + 400;
+                            } else {
+                                // Reload 2 bom anyar - rate 80%
+                                float reloadMs = 1000f / Math.max(0.1f, S.towerFiringRate * 0.80f);
+                                en.bombTimer = nowMs + (long) reloadMs;
+                                en.bombsLeft = 2;
+                            }
                         } else {
                             en.bombTimer = nowMs + 1200 + rnd.nextInt(1500);
                         }
                     }
                 } else {
+                    // Basic X - mung maju, kiri, kanan, ORA iso mundur
+                    // Ngindari peluru tower
+                    float[] ep0 = posEnemy(en);
+                    en.dodgeOffset *= 0.92f;
+                    for (Bullet b : bullets) {
+                        if (b.type != 0) continue;
+                        float dx = b.x - ep0[0], dy = b.y - ep0[1];
+                        if (dx * dx + dy * dy < 6000 * 6000) {
+                            en.dodgeOffset = (rnd.nextBoolean() ? 1 : -1) * 2200;
+                            break;
+                        }
+                    }
                     en.dist += step;
                     if (nowMs > en.shootTimer) {
-                        float intervalMs = 1000f / Math.max(0.1f, S.towerFiringRate * 2.0f);
+                        float intervalMs = 1000f / Math.max(0.1f, S.towerFiringRate * 2.5f);
                         en.shootTimer = nowMs + (long) intervalMs;
                         float[] ep = posEnemy(en);
-                        float detectB = S.detectionRange * 0.50f;
+                        float detectB = S.detectionRange * 0.54f;
                         int bestIdx = -1; float bestD = 99999999f;
                         for (int ti = 0; ti < 20; ti++) {
                             if (towers[ti] == null) continue;
@@ -971,13 +1014,16 @@ public class GameView extends View {
                             if (d < bestD) { bestD = d; bestIdx = ti; }
                         }
                         if (bestIdx >= 0 && bestD < detectB * detectB) {
-                            EBullet eb = new EBullet();
-                            eb.x = ep[0]; eb.y = ep[1]; eb.towerIdx = bestIdx;
-                            float ang = (float) Math.atan2(slots[bestIdx][1] - ep[1], slots[bestIdx][0] - ep[0]);
-                            float sp = 22000 * S.gameSpeed;
-                            eb.vx = (float) Math.cos(ang) * sp; eb.vy = (float) Math.sin(ang) * sp;
-                            eb.life = S.enemyBulletLife(); eb.dmg = S.enemyBulletDamage();
-                            ebullets.add(eb);
+                            // 2 peluru per shot
+                            for (int k = 0; k < 2; k++) {
+                                EBullet eb = new EBullet();
+                                eb.x = ep[0]; eb.y = ep[1]; eb.towerIdx = bestIdx;
+                                float ang = (float) Math.atan2(slots[bestIdx][1] - ep[1], slots[bestIdx][0] - ep[0]) + (k == 0 ? -0.06f : 0.06f);
+                                float sp = 22000 * S.gameSpeed;
+                                eb.vx = (float) Math.cos(ang) * sp; eb.vy = (float) Math.sin(ang) * sp;
+                                eb.life = S.enemyBulletLife(); eb.dmg = S.enemyBulletDamage();
+                                ebullets.add(eb);
+                            }
                             sfx.playMG();
                         }
                     }
@@ -1366,7 +1412,7 @@ public class GameView extends View {
                 cv.drawCircle(mx, my, r * 0.26f, p);
                 p.setColor(Color.rgb(255, 200, 0));
                 cv.drawCircle(mx, my, r * 0.13f, p);
-                if (en.hasBomb) {
+                if (en.bombsLeft > 0) {
                     p.setColor(Color.BLACK); cv.drawCircle(mx, my + r * 0.55f, r * 0.18f, p);
                     p.setColor(Color.rgb(255, 120, 0)); cv.drawCircle(mx, my + r * 0.55f, r * 0.09f, p);
                 }
