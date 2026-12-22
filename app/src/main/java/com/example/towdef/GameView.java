@@ -111,18 +111,15 @@ public class GameView extends View {
                 }).start();
             }
         }
-        // MISSILE LAUNCH - VERSI REALISTIS, ORA NGUNGIK MANEH
-        // Ora ono sweep naik 200->900Hz. Isine: BLEDGAS awal + GEMURUH rendah + WUUSH angin
+        // MISSILE LAUNCH - VOLUME +26% KABEH
+        // Lawas -> Anyar: BLEDGAS 0.55->0.69, GEMURUH 0.85->1.07, BRUUM 0.25->0.32, WUUSH 0.38->0.48
         void playMissile() {
             long now = System.currentTimeMillis();
             if (now - lastMissile < 900) return; lastMissile = now;
-            // 1. Bledugas awal - cetak pendek, koyok penyalaan roket
-            noise(0.55f, 120, 1200);
-            // 2. Gemuruh mesin - bass rendah, tetep neng ngisor, ORA munggah
-            tone(0, 0.85f, 65, 42, 850, 0.02f);
-            tone(1, 0.25f, 110, 75, 700, 0.05f);
-            // 3. Wush angin - noise disaring rendah, suwe, koyok roket mabur adoh
-            noise(0.38f, 800, 350);
+            noise(0.69f, 120, 1200);
+            tone(0, 1.07f, 65, 42, 850, 0.02f);
+            tone(1, 0.32f, 110, 75, 700, 0.05f);
+            noise(0.48f, 800, 350);
         }
         void playBuild() { tone(1, 0.4f, 220, 110, 130, 0.02f); noise(0.3f, 80, 700); }
         void playUpgrade() { tone(0, 0.4f, 520, 520, 100, 0.05f); tone(0, 0.4f, 780, 780, 140, 0.05f); }
@@ -303,6 +300,18 @@ public class GameView extends View {
         en.hp = en.maxHp;
         en.phase = rnd.nextFloat() * 6.28f;
         return en;
+    }
+    // MISSILE RETARGET - golek musuh urip paling cedak saka posisi missile
+    Enemy findNewTargetForMissile(Bullet b) {
+        Enemy best = null; float bestD = 99999999f;
+        for (Enemy en : enemies) {
+            if (en.dead) continue;
+            float[] pos = posEnemy(en);
+            float dx = pos[0] - b.x, dy = pos[1] - b.y;
+            float d = dx * dx + dy * dy;
+            if (d < bestD) { bestD = d; best = en; }
+        }
+        return best;
     }
     void saveProgress() {
         try {
@@ -679,7 +688,7 @@ public class GameView extends View {
                 sohidSpawnedInWave++;
                 sohidSpawnTimer = 2.0f + rnd.nextFloat() * 4.0f;
                 enemies.add(makeSohid());
-                sfx.playSohid();
+                // SOHID NO SOUND - meneng wae, ora wacky
             }
             if (spawnedInWave >= S.enemyPerWave && sohidSpawnedInWave >= sohidTargetInWave && countAlive() == 0) {
                 if (wave >= S.waveAmount) {
@@ -795,7 +804,21 @@ public class GameView extends View {
                     if (b.life > 0) keepB.add(b);
                 } else {
                     b.age += 0.016f; b.life -= 0.016f;
-                    if (b.target == null || b.target.dead || b.life <= 0) { makeBoom(b.x, b.y); continue; }
+                    // RETARGET: nek target wis mati, ORA njeblug. Golek target anyar paling cedak.
+                    if (b.target == null || b.target.dead) {
+                        Enemy nt = findNewTargetForMissile(b);
+                        if (nt != null) { b.target = nt; }
+                        else {
+                            // Ora ono musuh urip meneh - mabur lurus sampe waktu entek, baru njeblug
+                            if (b.life <= 0) { makeBoom(b.x, b.y); continue; }
+                            float sp0 = S.missileMaxSpeed * 130;
+                            b.x += (float) Math.cos(b.angle) * sp0 * 0.016f;
+                            b.y += (float) Math.sin(b.angle) * sp0 * 0.016f;
+                            keepB.add(b);
+                            continue;
+                        }
+                    }
+                    if (b.life <= 0) { makeBoom(b.x, b.y); continue; }
                     float[] tp2 = posEnemy(b.target);
                     float desired = (float) Math.atan2(tp2[1] - b.y, tp2[0] - b.x);
                     if (b.age < 0.7f) desired += 1.2f;
