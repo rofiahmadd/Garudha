@@ -41,7 +41,6 @@ public class GameView extends View {
         public static float towerFiringRate = 1.3f;
         public static int enemyPerWave = 20;
         public static int waveAmount = 3;
-        // Turunan - diitung soko SETTING, ojo diedit manual
         public static float mgDamage() { return bulletDamage * 0.09f; }
         public static float laserDamage() { return bulletDamage * 0.43f; }
         public static float missileDamage() { return bulletDamage * 0.83f; }
@@ -114,10 +113,10 @@ public class GameView extends View {
         }
         void playKaboom() {
             long now = System.currentTimeMillis();
-            if (now - lastKaboom < 70) return; lastKaboom = now;
+            if (now - lastKaboom < 150) return;
+            lastKaboom = now;
             tone(0, 0.9f, 90, 28, 450, 0.02f);
             noise(0.7f, 350, 250);
-            tone(1, 0.25f, 300, 60, 200, 0.05f);
         }
         void playLaser() {
             long now = System.currentTimeMillis();
@@ -494,7 +493,6 @@ public class GameView extends View {
                         tw.value = Float.parseFloat(d[2]); tw.damage = Float.parseFloat(d[3]); tw.range = Float.parseFloat(d[4]);
                         tw.maxHp = S.towerHealth; tw.hp = d.length >= 6 ? Float.parseFloat(d[5]) : S.towerHealth;
                         tw.fireRate = d.length >= 7 ? Float.parseFloat(d[6]) : S.towerFiringRate;
-                        // MaxHp per type - dikoreksi pas load
                         if (tw.type == 0) tw.maxHp = S.mgHp(); else if (tw.type == 1) tw.maxHp = S.laserHp(); else tw.maxHp = S.missileHp();
                         towers[i] = tw;
                     }
@@ -592,18 +590,19 @@ public class GameView extends View {
         return total;
     }
     void makeBoom(float wx, float wy) {
+        if (booms.size() > 6) booms.remove(0);
         Boom b = new Boom();
         b.x = wx; b.y = wy; b.born = System.currentTimeMillis();
-        for (int i = 0; i < 28; i++) {
+        for (int i = 0; i < 12; i++) {
             float ang = (float) (Math.random() * Math.PI * 2);
             float sp = 1200 + rnd.nextFloat() * 3800;
             int col;
-            if (i < 10) col = Color.rgb(255, 220, 0);
-            else if (i < 20) col = Color.rgb(255, 120, 0);
+            if (i < 5) col = Color.rgb(255, 220, 0);
+            else if (i < 9) col = Color.rgb(255, 120, 0);
             else col = Color.rgb(150, 150, 150);
             b.parts.add(new float[]{ (float) Math.cos(ang) * sp, (float) Math.sin(ang) * sp, col, 800 + rnd.nextFloat() * 1400 });
         }
-        for (int i = 0; i < 18; i++) {
+        for (int i = 0; i < 6; i++) {
             float ang = (float) (Math.random() * Math.PI * 2);
             float d = rnd.nextFloat() * 3200;
             b.bubbles.add(new float[]{ (float) Math.cos(ang) * d, (float) Math.sin(ang) * d, 600 + rnd.nextFloat() * 1400, rnd.nextFloat() * 6.28f });
@@ -619,7 +618,6 @@ public class GameView extends View {
             tw.hp = 0;
             makeBoom(slots[idx][0], slots[idx][1]);
             towers[idx] = null;
-            Toast.makeText(getContext(), "INTERCEPTOR HANCUR!", Toast.LENGTH_SHORT).show();
             saveProgress();
         }
     }
@@ -839,7 +837,7 @@ public class GameView extends View {
         if (buttonsVisible && nowMs - lastInteract > 4300) buttonsVisible = false;
         if (gameOver) { showGameOver(); }
         if (victory) { showVictory(); }
-        if (nowMs - lastSave > 1000 && !gameOver && !victory) { lastSave = nowMs; saveProgress(); }
+        if (nowMs - lastSave > 3000 && !gameOver && !victory) { lastSave = nowMs; saveProgress(); }
         if (!paused && !gameOver && !victory) {
             float dt = 0.016f * S.gameSpeed;
             spawnTimer += dt;
@@ -959,9 +957,7 @@ public class GameView extends View {
                         }
                     }
                 } else {
-                    // Basic X - mung maju, kiri, kanan, ORA iso mundur
                     en.dist += step;
-                    // Basic X nembak tower - MG 200% rate, 1 peluru
                     if (nowMs > en.shootTimer) {
                         float intervalMs = 1000f / Math.max(0.1f, S.towerFiringRate * 2.0f);
                         en.shootTimer = nowMs + (long) intervalMs;
@@ -992,7 +988,6 @@ public class GameView extends View {
                     if (lives <= 0) { lives = 0; gameOver = true; }
                 }
             }
-            // Enemy bullets - mabur terus sampe kena tower / metu map / life entek
             ArrayList<EBullet> keepEB = new ArrayList<>();
             for (EBullet eb : ebullets) {
                 eb.x += eb.vx * 0.016f * S.gameSpeed; eb.y += eb.vy * 0.016f * S.gameSpeed; eb.life -= 0.016f * S.gameSpeed;
@@ -1023,7 +1018,6 @@ public class GameView extends View {
                 keepCB.add(cb);
             }
             cBombs = keepCB;
-            // Laser beams - nge-zap terus sampe zap life entek
             ArrayList<Beam> keepBeam2 = new ArrayList<>();
             for (Beam bm : beams) {
                 if (nowMs > bm.endTime) continue;
@@ -1088,7 +1082,6 @@ public class GameView extends View {
             ArrayList<Bullet> keepB = new ArrayList<>();
             for (Bullet b : bullets) {
                 if (b.type == 0) {
-                    // MG bullet - mabur terus, ora ilang mid-air, mung kena target / metu map / life entek
                     b.x += b.vx * 0.016f * S.gameSpeed; b.y += b.vy * 0.016f * S.gameSpeed; b.life -= 0.016f * S.gameSpeed;
                     if (b.life <= 0) continue;
                     if (b.x < -2000 || b.x > WORLD_W + 2000 || b.y < -2000 || b.y > WORLD_H + 2000) continue;
@@ -1111,7 +1104,6 @@ public class GameView extends View {
                         continue;
                     }
                     b.age += 0.016f * S.gameSpeed; b.life -= 0.016f * S.gameSpeed;
-                    // Speed varies 50% - 140% - alon-alon berubah pas mabur
                     b.speedFactor += (rnd.nextFloat() - 0.5f) * 0.08f;
                     if (b.speedFactor < 0.5f) b.speedFactor = 0.5f;
                     if (b.speedFactor > 1.4f) b.speedFactor = 1.4f;
@@ -1283,7 +1275,7 @@ public class GameView extends View {
                 float prog = age / 650f;
                 float bx = sx(bo.x), by = sy(bo.y);
                 p.setAlpha(255);
-                for (int w = 0; w < 3; w++) {
+                for (int w = 0; w < 2; w++) {
                     float wr = (20 + prog * 90) + w * 22;
                     float wob = (float) Math.sin(prog * 18 + w * 2) * 4;
                     p.setColor(Color.argb((int) (160 * (1 - prog)), 255, 180 + w * 20, 0));
@@ -1317,6 +1309,8 @@ public class GameView extends View {
             }
         }
         booms = keepBoom;
+        p.setAlpha(255);
+        p.setStyle(Paint.Style.FILL);
         float rBase = 11.2f;
         for (Enemy en : enemies) {
             if (en.dead) continue;
