@@ -33,17 +33,40 @@ public class GameView extends View {
         public static int basicTowerPrice = 1000;
         public static float gameSpeed = 1.0f;
         public static float missileEndurance = 14.3f;
-        public static int playerInitialCoin = 4700;
-        public static float detectionRange = 8000;
+        public static int playerInitialCoin = 12000;
+        public static float detectionRange = 16500;
         public static float missileMaxSpeed = 200;
         public static float enemyWalkingSpeed = 210;
         public static int enemyBaselineStrength = 600;
-        public static int mgDamage = 500;
-        public static int laserDamage = 500;
-        public static int missileDamage = 133;
         public static float towerFiringRate = 1.3f;
         public static int enemyPerWave = 20;
         public static int waveAmount = 3;
+        // Turunan - diitung soko SETTING, ojo diedit manual
+        public static float mgDamage() { return bulletDamage * 0.09f; }
+        public static float laserDamage() { return bulletDamage * 0.43f; }
+        public static float missileDamage() { return bulletDamage * 0.83f; }
+        public static float mgCost() { return basicTowerPrice * 0.25f; }
+        public static float laserCost() { return basicTowerPrice * 0.75f; }
+        public static float missileCost() { return basicTowerPrice * 1.26f; }
+        public static float mgRange() { return detectionRange * 0.80f; }
+        public static float laserRange() { return detectionRange * 0.95f; }
+        public static float missileRange() { return detectionRange * 0.75f; }
+        public static float mgHp() { return towerHealth * 1.20f; }
+        public static float laserHp() { return towerHealth * 1.00f; }
+        public static float missileHp() { return towerHealth * 1.00f; }
+        public static float mgRate() { return towerFiringRate * 1.27f; }
+        public static float laserRate() { return towerFiringRate * 0.83f; }
+        public static float missileRate() { return towerFiringRate * 0.86f; }
+        public static float mgBulletLife() { return missileEndurance * 0.70f; }
+        public static float laserZapLife() { return missileEndurance * 0.09f; }
+        public static float enemyBulletLife() { return missileEndurance * 0.24f; }
+        public static float enemyBulletDamage() { return bulletDamage * 0.03f; }
+        public static void resetToDefaults() {
+            towerHealth = 1000; bulletDamage = 500; basicTowerPrice = 1000;
+            gameSpeed = 1.0f; missileEndurance = 14.3f; playerInitialCoin = 12000;
+            detectionRange = 16500; missileMaxSpeed = 200; enemyWalkingSpeed = 210;
+            enemyBaselineStrength = 600; towerFiringRate = 1.3f; enemyPerWave = 20; waveAmount = 3;
+        }
     }
 
     static class SoundFX {
@@ -157,6 +180,7 @@ public class GameView extends View {
     Bitmap[] maps = new Bitmap[4];
     Bitmap[][] towerIcons = new Bitmap[3][3];
     int mapId = 0;
+    int lastMapId = -1;
     Random rnd = new Random();
     float zoom = 1.0f, offX = 0, offY = 0, lastDist = 0, lastX = 0, lastY = 0;
     boolean isZooming = false;
@@ -192,19 +216,23 @@ public class GameView extends View {
         float sx, sy; float angle; float speedMult;
         int turnsLeft; float distToNextTurn;
         float sohidAngleDeg;
+        float speedFactor = 1f;
+        long shootTimer = 0;
     }
     ArrayList<Enemy> enemies = new ArrayList<>();
     float spawnTimer = 0;
     static class Tower { int type; int level; float value; float damage; float range; long lastShot; float hp; float maxHp; float fireRate; }
     Tower[] towers = new Tower[20];
-    static class Bullet { float x, y, vx, vy; float life; int type; Enemy target; float age; float angle; boolean ambush = false; }
+    static class Bullet { float x, y, vx, vy; float life; int type; Enemy target; float age; float angle; boolean ambush = false; float dmg = 0; float delay = 0; float speedFactor = 1f; }
     ArrayList<Bullet> bullets = new ArrayList<>();
-    static class Beam { float x1, y1, x2, y2; long born; }
+    static class Beam { float x1, y1, x2, y2; long born; Enemy target; float dmgPerTick; long nextTick; long endTime; int towerIdx; }
     ArrayList<Beam> beams = new ArrayList<>();
     static class Boom { float x, y; long born; ArrayList<float[]> parts = new ArrayList<>(); ArrayList<float[]> bubbles = new ArrayList<>(); }
     ArrayList<Boom> booms = new ArrayList<>();
-    static class CBomb { float x, y; int towerIdx; float tx, ty; float speed; }
+    static class CBomb { float x, y; int towerIdx; float tx, ty; float speed; float dmg; }
     ArrayList<CBomb> cBombs = new ArrayList<>();
+    static class EBullet { float x, y, vx, vy; float life; float dmg; int towerIdx; }
+    ArrayList<EBullet> ebullets = new ArrayList<>();
 
     float[][] slots = new float[20][2];
     Paint p = new Paint();
@@ -219,6 +247,7 @@ public class GameView extends View {
         super(c);
         ctxRef = c;
         p.setAntiAlias(true);
+        loadSettings();
         try {
             maps[0] = BitmapFactory.decodeResource(c.getResources(), R.drawable.map1);
             maps[1] = BitmapFactory.decodeResource(c.getResources(), R.drawable.map2);
@@ -238,6 +267,71 @@ public class GameView extends View {
         } catch (Exception e) { }
         pickNewMap();
         if (!loadProgress()) { }
+    }
+
+    void saveSettings() {
+        try {
+            SharedPreferences sp = ctxRef.getSharedPreferences("garudha_settings", Context.MODE_PRIVATE);
+            SharedPreferences.Editor ed = sp.edit();
+            ed.putInt("towerHealth", S.towerHealth);
+            ed.putInt("bulletDamage", S.bulletDamage);
+            ed.putInt("basicTowerPrice", S.basicTowerPrice);
+            ed.putFloat("gameSpeed", S.gameSpeed);
+            ed.putFloat("missileEndurance", S.missileEndurance);
+            ed.putInt("playerInitialCoin", S.playerInitialCoin);
+            ed.putFloat("detectionRange", S.detectionRange);
+            ed.putFloat("missileMaxSpeed", S.missileMaxSpeed);
+            ed.putFloat("enemyWalkingSpeed", S.enemyWalkingSpeed);
+            ed.putFloat("towerFiringRate", S.towerFiringRate);
+            ed.putInt("enemyPerWave", S.enemyPerWave);
+            ed.putInt("waveAmount", S.waveAmount);
+            ed.putInt("lastMapId", lastMapId);
+            ed.apply();
+        } catch (Exception e) { }
+    }
+    void loadSettings() {
+        try {
+            SharedPreferences sp = ctxRef.getSharedPreferences("garudha_settings", Context.MODE_PRIVATE);
+            if (!sp.contains("towerHealth")) return;
+            S.towerHealth = sp.getInt("towerHealth", 1000);
+            S.bulletDamage = sp.getInt("bulletDamage", 500);
+            S.basicTowerPrice = sp.getInt("basicTowerPrice", 1000);
+            S.gameSpeed = sp.getFloat("gameSpeed", 1.0f);
+            S.missileEndurance = sp.getFloat("missileEndurance", 14.3f);
+            S.playerInitialCoin = sp.getInt("playerInitialCoin", 12000);
+            S.detectionRange = sp.getFloat("detectionRange", 16500);
+            S.missileMaxSpeed = sp.getFloat("missileMaxSpeed", 200);
+            S.enemyWalkingSpeed = sp.getFloat("enemyWalkingSpeed", 210);
+            S.towerFiringRate = sp.getFloat("towerFiringRate", 1.3f);
+            S.enemyPerWave = sp.getInt("enemyPerWave", 20);
+            S.waveAmount = sp.getInt("waveAmount", 3);
+            lastMapId = sp.getInt("lastMapId", -1);
+        } catch (Exception e) { }
+    }
+    void resetAllSettingsAndGame() {
+        S.resetToDefaults();
+        saveSettings();
+        pickNewMapExcludeLast();
+    }
+    void pickNewMapExcludeLast() {
+        int old = mapId;
+        int nm = old;
+        int tries = 0;
+        while (nm == old && tries < 20) { nm = rnd.nextInt(4); tries++; }
+        lastMapId = old;
+        mapId = nm;
+        randomizeSlots();
+        rollCleverTarget();
+        rollSohidTarget();
+        enemies.clear(); bullets.clear(); beams.clear(); booms.clear(); cBombs.clear(); ebullets.clear();
+        for (int i = 0; i < 20; i++) towers[i] = null;
+        coin = S.playerInitialCoin; wave = 1; spawnedInWave = 0; enemiesKilled = 0; spawnTimer = 0;
+        lives = 20; escaped = 0; gameOver = false; gameOverShown = false;
+        victory = false; victoryShown = false;
+        zoom = 1.0f; offX = 0; offY = 0; paused = false;
+        lastInteract = System.currentTimeMillis(); buttonsVisible = true;
+        clearSave(); saveSettings();
+        invalidate();
     }
 
     void randomizeSlots() {
@@ -300,10 +394,11 @@ public class GameView extends View {
         en.sy = 6000 + rnd.nextFloat() * (WORLD_H - 12000);
         en.sohidAngleDeg = pickSohidAngle();
         en.angle = (float) Math.toRadians(en.sohidAngleDeg);
-        en.speedMult = 1.7f + rnd.nextFloat() * 0.9f;
+        en.speedMult = 1.0f;
+        en.speedFactor = 0.76f + rnd.nextFloat() * (3.10f - 0.76f);
         en.turnsLeft = 3 + rnd.nextInt(5);
         en.distToNextTurn = 9000 + rnd.nextFloat() * 9000;
-        en.maxHp = S.enemyBaselineStrength * 1.2f;
+        en.maxHp = S.towerHealth * 0.25f;
         en.hp = en.maxHp;
         en.phase = rnd.nextFloat() * 6.28f;
         return en;
@@ -321,7 +416,7 @@ public class GameView extends View {
     }
     float[] enemyVelocity(Enemy en) {
         if (en.isSohid) {
-            float spd = S.enemyWalkingSpeed * 0.36f * S.gameSpeed * en.speedMult;
+            float spd = S.enemyWalkingSpeed * 0.36f * S.gameSpeed * en.speedFactor;
             return new float[]{ (float) Math.cos(en.angle) * spd, (float) Math.sin(en.angle) * spd };
         }
         float[] p1 = posOnPath(Math.max(0, en.dist));
@@ -329,10 +424,9 @@ public class GameView extends View {
         float dx = p2[0] - p1[0], dy = p2[1] - p1[1];
         float len = (float) Math.sqrt(dx * dx + dy * dy);
         if (len < 1) return new float[]{0, 0};
-        float spd = S.enemyWalkingSpeed * 0.36f * S.gameSpeed * (en.isDrone ? 1.15f : 1.0f);
+        float spd = S.enemyWalkingSpeed * 0.36f * S.gameSpeed * en.speedFactor;
         return new float[]{ dx / len * spd, dy / len * spd };
     }
-    // UPGRADE RUMUS - Lv1: +27% cost 137%, Lv2: +37% cost 137%, Lv3: +45% cost 135%
     float upgradeBonusFor(int towerLevel) {
         if (towerLevel == 1) return 0.27f;
         if (towerLevel == 2) return 0.37f;
@@ -367,6 +461,7 @@ public class GameView extends View {
             for (int i = 0; i < 20; i++) sb2.append((int) slots[i][0]).append(":").append((int) slots[i][1]).append(",");
             ed.putString("slots", sb2.toString());
             ed.apply();
+            saveSettings();
         } catch (Exception e) { }
     }
     public void saveProgressPublic() { saveProgress(); }
@@ -399,6 +494,8 @@ public class GameView extends View {
                         tw.value = Float.parseFloat(d[2]); tw.damage = Float.parseFloat(d[3]); tw.range = Float.parseFloat(d[4]);
                         tw.maxHp = S.towerHealth; tw.hp = d.length >= 6 ? Float.parseFloat(d[5]) : S.towerHealth;
                         tw.fireRate = d.length >= 7 ? Float.parseFloat(d[6]) : S.towerFiringRate;
+                        // MaxHp per type - dikoreksi pas load
+                        if (tw.type == 0) tw.maxHp = S.mgHp(); else if (tw.type == 1) tw.maxHp = S.laserHp(); else tw.maxHp = S.missileHp();
                         towers[i] = tw;
                     }
                 }
@@ -425,16 +522,21 @@ public class GameView extends View {
             return BitmapFactory.decodeResource(c.getResources(), id);
         } catch (Exception e) { return null; }
     }
-    float priceFor(int type) { if (type == 0) return S.basicTowerPrice * 0.75f; if (type == 1) return S.basicTowerPrice * 1.05f; return S.basicTowerPrice * 1.27f; }
-    float damageFor(int type) { if (type == 0) return S.mgDamage; if (type == 1) return S.laserDamage; return S.missileDamage; }
+    float priceFor(int type) { if (type == 0) return S.mgCost(); if (type == 1) return S.laserCost(); return S.missileCost(); }
+    float damageFor(int type) { if (type == 0) return S.mgDamage(); if (type == 1) return S.laserDamage(); return S.missileDamage(); }
+    float rangeFor(int type) { if (type == 0) return S.mgRange(); if (type == 1) return S.laserRange(); return S.missileRange(); }
+    float hpFor(int type) { if (type == 0) return S.mgHp(); if (type == 1) return S.laserHp(); return S.missileHp(); }
+    float rateFor(int type) { if (type == 0) return S.mgRate(); if (type == 1) return S.laserRate(); return S.missileRate(); }
     String towerName(int type) { if (type == 0) return "INTERCEPTOR - MACHINE GUN"; if (type == 1) return "INTERCEPTOR - LASER"; return "INTERCEPTOR - MISSILE DRONE"; }
     int towerColor(int type) { if (type == 0) return Color.rgb(255, 180, 0); if (type == 1) return Color.rgb(150, 255, 0); return Color.rgb(180, 80, 255); }
     public void pickNewMap() {
+        int old = mapId;
         mapId = rnd.nextInt(4);
+        lastMapId = old;
         randomizeSlots();
         rollCleverTarget();
         rollSohidTarget();
-        enemies.clear(); bullets.clear(); beams.clear(); booms.clear(); cBombs.clear();
+        enemies.clear(); bullets.clear(); beams.clear(); booms.clear(); cBombs.clear(); ebullets.clear();
         for (int i = 0; i < 20; i++) towers[i] = null;
         coin = S.playerInitialCoin; wave = 1; spawnedInWave = 0; enemiesKilled = 0; spawnTimer = 0;
         lives = 20; escaped = 0; gameOver = false; gameOverShown = false;
@@ -509,6 +611,23 @@ public class GameView extends View {
         booms.add(b);
         sfx.playKaboom();
     }
+    void damageTower(int idx, float dmg) {
+        if (idx < 0 || idx >= 20) return;
+        Tower tw = towers[idx]; if (tw == null) return;
+        tw.hp -= dmg;
+        if (tw.hp <= 0) {
+            tw.hp = 0;
+            makeBoom(slots[idx][0], slots[idx][1]);
+            towers[idx] = null;
+            Toast.makeText(getContext(), "INTERCEPTOR HANCUR!", Toast.LENGTH_SHORT).show();
+            saveProgress();
+        }
+    }
+    void damageEnemy(Enemy en, float dmg) {
+        if (en.dead) return;
+        en.hp -= dmg;
+        if (en.hp <= 0) { en.dead = true; enemiesKilled++; coin += 20; sfx.playCoin(); float[] pp = posEnemy(en); makeBoom(pp[0], pp[1]); }
+    }
     void showGameOver() {
         if (gameOverShown) return;
         gameOverShown = true;
@@ -541,6 +660,12 @@ public class GameView extends View {
             .setPositiveButton("SURE", (d, w) -> restartGame())
             .setNegativeButton("CANCEL", null).show();
     }
+    void showResetConfirm() {
+        new AlertDialog.Builder(getContext()).setTitle("RESET SETTING + GAME?")
+            .setMessage("RESET akan:\n1. Balekno kabeh SETTING neng default awal (Health 1000, Damage 500, Cost 1000, Speed 1.0, Missile 14.3, Coin 12000, Detection 16500, Missile Speed 200, Drone Speed 210)\n2. Restart game fresh, map anyar (bedo karo map terakhir)\n\nYakin?")
+            .setPositiveButton("YES, RESET", (d, w) -> { resetAllSettingsAndGame(); Toast.makeText(getContext(), "RESET done! Setting default + Map baru", Toast.LENGTH_SHORT).show(); })
+            .setNegativeButton("CANCEL", null).show();
+    }
     void showSettingDialog() {
         Context ctx = getContext();
         android.widget.ScrollView scroll = new android.widget.ScrollView(ctx);
@@ -548,23 +673,21 @@ public class GameView extends View {
         lay.setOrientation(LinearLayout.VERTICAL); lay.setPadding(40, 20, 40, 20); scroll.addView(lay);
         EditText e1 = addField(lay, "Basic drone / interceptor health HP", String.valueOf(S.towerHealth));
         EditText e2 = addField(lay, "Basic drone / interceptor bullet damage HP", String.valueOf(S.bulletDamage));
-        EditText e3 = addField(lay, "Interceptor standard price (coins)", String.valueOf(S.basicTowerPrice));
+        EditText e3 = addField(lay, "Interceptor standard cost (coins)", String.valueOf(S.basicTowerPrice));
         EditText e4 = addField(lay, "Game speed (1.0 normal, 1.5 faster, 0.5 slower)", String.valueOf(S.gameSpeed));
         EditText e5 = addField(lay, "Interceptor missile life (seconds)", String.valueOf(S.missileEndurance));
         EditText e6 = addField(lay, "Player initial coins", String.valueOf(S.playerInitialCoin));
-        EditText e7 = addField(lay, "Interceptor / drone detection range (units)", String.valueOf((int) S.detectionRange));
+        EditText e7 = addField(lay, "Interceptor towers / enemy drones detection range (units)", String.valueOf((int) S.detectionRange));
         EditText e8 = addField(lay, "Interceptor missile max speed (unit/sec)", String.valueOf((int) S.missileMaxSpeed));
         EditText e9 = addField(lay, "Drone max speed (units/sec)", String.valueOf((int) S.enemyWalkingSpeed));
-        EditText e10 = addField(lay, "Missile Drone Damage (133)", String.valueOf(S.missileDamage));
+        EditText e10 = addField(lay, "Default rate of fire", String.valueOf(S.towerFiringRate));
         EditText e11 = addField(lay, "Drones per wave", String.valueOf(S.enemyPerWave));
         EditText e12 = addField(lay, "Wave amount", String.valueOf(S.waveAmount));
-        EditText e13 = addField(lay, "Interceptor Firing Rate", String.valueOf(S.towerFiringRate));
         new AlertDialog.Builder(ctx).setTitle("SETTING - GARUDA YUDHA").setView(scroll)
             .setPositiveButton("SAVE", (d, w) -> {
                 try {
                     S.towerHealth = Integer.parseInt(e1.getText().toString());
                     S.bulletDamage = Integer.parseInt(e2.getText().toString());
-                    S.mgDamage = S.bulletDamage; S.laserDamage = S.bulletDamage;
                     S.basicTowerPrice = Integer.parseInt(e3.getText().toString());
                     S.gameSpeed = Float.parseFloat(e4.getText().toString());
                     S.missileEndurance = Float.parseFloat(e5.getText().toString());
@@ -572,13 +695,14 @@ public class GameView extends View {
                     S.detectionRange = Float.parseFloat(e7.getText().toString());
                     S.missileMaxSpeed = Float.parseFloat(e8.getText().toString());
                     S.enemyWalkingSpeed = Float.parseFloat(e9.getText().toString());
-                    S.missileDamage = Integer.parseInt(e10.getText().toString());
+                    S.towerFiringRate = Float.parseFloat(e10.getText().toString());
                     S.enemyPerWave = Integer.parseInt(e11.getText().toString());
                     S.waveAmount = Integer.parseInt(e12.getText().toString());
-                    S.towerFiringRate = Float.parseFloat(e13.getText().toString());
+                    saveSettings();
                     Toast.makeText(ctx, "Setting disimpen! RESTART ben kepake.", Toast.LENGTH_SHORT).show();
                 } catch (Exception ex) { Toast.makeText(ctx, "Input salah", Toast.LENGTH_SHORT).show(); }
             })
+            .setNeutralButton("RESET", (d, w) -> { showResetConfirm(); })
             .setNegativeButton("CANCEL", null).show();
     }
     EditText addField(LinearLayout lay, String label, String val) {
@@ -589,17 +713,17 @@ public class GameView extends View {
     }
     void showBuildDialog(int idx) {
         String[] items = {
-            "INTERCEPTOR MG - " + (int) priceFor(0) + " coin | Dmg " + S.mgDamage,
-            "INTERCEPTOR LASER - " + (int) priceFor(1) + " coin | Dmg " + S.laserDamage,
-            "INTERCEPTOR MISSILE DRONE - " + (int) priceFor(2) + " coin | Dmg " + S.missileDamage
+            "MG - " + (int) S.mgCost() + " coin | Dmg " + (int) S.mgDamage() + "/bullet x3 | Range " + (int) S.mgRange() + " | HP " + (int) S.mgHp(),
+            "LASER - " + (int) S.laserCost() + " coin | Dmg " + (int) S.laserDamage() + "/zap | Range " + (int) S.laserRange() + " | HP " + (int) S.laserHp(),
+            "MISSILE - " + (int) S.missileCost() + " coin | Dmg " + (int) S.missileDamage() + "/missile x2 | Range " + (int) S.missileRange() + " | HP " + (int) S.missileHp()
         };
         new AlertDialog.Builder(getContext()).setTitle("Pilih Interceptor - Coin: " + coin).setItems(items, (d, which) -> {
             float price = priceFor(which);
             if (coin < price) { Toast.makeText(getContext(), "Coin kurang! Butuh " + (int) price, Toast.LENGTH_SHORT).show(); return; }
             coin -= price;
             Tower tw = new Tower();
-            tw.type = which; tw.level = 1; tw.value = price; tw.damage = damageFor(which); tw.range = S.detectionRange; tw.lastShot = 0;
-            tw.maxHp = S.towerHealth; tw.hp = S.towerHealth; tw.fireRate = S.towerFiringRate;
+            tw.type = which; tw.level = 1; tw.value = price; tw.damage = damageFor(which); tw.range = rangeFor(which); tw.lastShot = 0;
+            tw.maxHp = hpFor(which); tw.hp = tw.maxHp; tw.fireRate = rateFor(which);
             towers[idx] = tw; sfx.playBuild(); sfx.playCoin(); saveProgress(); invalidate();
         }).setNegativeButton("CANCEL", null).show();
     }
@@ -717,7 +841,8 @@ public class GameView extends View {
         if (victory) { showVictory(); }
         if (nowMs - lastSave > 1000 && !gameOver && !victory) { lastSave = nowMs; saveProgress(); }
         if (!paused && !gameOver && !victory) {
-            spawnTimer += 0.016f * S.gameSpeed;
+            float dt = 0.016f * S.gameSpeed;
+            spawnTimer += dt;
             if (spawnedInWave < S.enemyPerWave && spawnTimer > 0.8f && countAlive() < S.enemyPerWave + 7) {
                 spawnTimer = 0;
                 spawnedInWave++;
@@ -733,8 +858,9 @@ public class GameView extends View {
                 if (wantDrone) {
                     cleverSpawnedInWave++;
                     en.isDrone = true;
-                    en.maxHp = S.enemyBaselineStrength * 1.8f;
+                    en.maxHp = S.towerHealth * 0.45f;
                     en.hp = en.maxHp;
+                    en.speedFactor = 0.56f + rnd.nextFloat() * (1.10f - 0.56f);
                     en.sideLane = (rnd.nextBoolean() ? 1 : -1) * (2600 + rnd.nextFloat() * 1800);
                     en.smoothLane = en.sideLane; en.targetLane = en.sideLane;
                     en.curvePhase = rnd.nextFloat() * 6.28f;
@@ -742,14 +868,16 @@ public class GameView extends View {
                     en.bombTimer = nowMs + 2000 + rnd.nextInt(4000);
                     en.wobbleAmp = 1600 + rnd.nextFloat() * 1200;
                 } else {
-                    en.maxHp = S.enemyBaselineStrength; en.hp = en.maxHp;
+                    en.maxHp = S.towerHealth * 0.35f; en.hp = en.maxHp;
+                    en.speedFactor = 0.56f + rnd.nextFloat() * (0.80f - 0.56f);
                     en.wobbleAmp = 800 + rnd.nextFloat() * 1200;
                 }
                 en.phase = rnd.nextFloat() * 6.28f;
                 en.droneState = 0; en.droneTimer = nowMs + 1200 + rnd.nextInt(2000);
+                en.shootTimer = nowMs + 800 + rnd.nextInt(1000);
                 enemies.add(en);
             }
-            sohidSpawnTimer -= 0.016f * S.gameSpeed;
+            sohidSpawnTimer -= dt;
             if (sohidSpawnedInWave < sohidTargetInWave && sohidSpawnTimer <= 0) {
                 sohidSpawnedInWave++;
                 sohidSpawnTimer = 2.0f + rnd.nextFloat() * 4.0f;
@@ -768,11 +896,12 @@ public class GameView extends View {
                     Toast.makeText(getContext(), "WAVE " + wave + "/" + S.waveAmount + " - Clever: " + cleverTargetInWave + " | Sohid: " + sohidTargetInWave, Toast.LENGTH_SHORT).show();
                 }
             }
-            float step = S.enemyWalkingSpeed * 0.36f * S.gameSpeed;
+            float stepBase = S.enemyWalkingSpeed * 0.36f * S.gameSpeed;
             for (Enemy en : enemies) {
                 if (en.dead) continue;
+                float step = stepBase * en.speedFactor;
                 if (en.isSohid) {
-                    float spd = step * en.speedMult;
+                    float spd = step;
                     en.sx += (float) Math.cos(en.angle) * spd;
                     en.sy += (float) Math.sin(en.angle) * spd;
                     en.distToNextTurn -= spd;
@@ -810,17 +939,19 @@ public class GameView extends View {
                     if (en.hasBomb && nowMs > en.bombTimer) {
                         int bestIdx = -1; float bestD = 99999999f;
                         float[] ep = posEnemy(en);
+                        float detect = S.detectionRange * 0.66f;
                         for (int ti = 0; ti < 20; ti++) {
                             if (towers[ti] == null) continue;
                             float dx = slots[ti][0] - ep[0], dy = slots[ti][1] - ep[1];
                             float d = dx * dx + dy * dy;
                             if (d < bestD) { bestD = d; bestIdx = ti; }
                         }
-                        if (bestIdx >= 0 && bestD < 22000 * 22000) {
+                        if (bestIdx >= 0 && bestD < detect * detect) {
                             en.hasBomb = false;
                             CBomb cb = new CBomb();
                             cb.x = ep[0]; cb.y = ep[1]; cb.towerIdx = bestIdx;
                             cb.tx = slots[bestIdx][0]; cb.ty = slots[bestIdx][1]; cb.speed = 18000 * S.gameSpeed;
+                            cb.dmg = S.bulletDamage * (0.23f + rnd.nextFloat() * (0.77f - 0.23f));
                             cBombs.add(cb);
                             sfx.playBomb();
                         } else {
@@ -828,7 +959,32 @@ public class GameView extends View {
                         }
                     }
                 } else {
+                    // Basic X - mung maju, kiri, kanan, ORA iso mundur
                     en.dist += step;
+                    // Basic X nembak tower - MG 200% rate, 1 peluru
+                    if (nowMs > en.shootTimer) {
+                        float intervalMs = 1000f / Math.max(0.1f, S.towerFiringRate * 2.0f);
+                        en.shootTimer = nowMs + (long) intervalMs;
+                        float[] ep = posEnemy(en);
+                        float detectB = S.detectionRange * 0.50f;
+                        int bestIdx = -1; float bestD = 99999999f;
+                        for (int ti = 0; ti < 20; ti++) {
+                            if (towers[ti] == null) continue;
+                            float dx = slots[ti][0] - ep[0], dy = slots[ti][1] - ep[1];
+                            float d = dx * dx + dy * dy;
+                            if (d < bestD) { bestD = d; bestIdx = ti; }
+                        }
+                        if (bestIdx >= 0 && bestD < detectB * detectB) {
+                            EBullet eb = new EBullet();
+                            eb.x = ep[0]; eb.y = ep[1]; eb.towerIdx = bestIdx;
+                            float ang = (float) Math.atan2(slots[bestIdx][1] - ep[1], slots[bestIdx][0] - ep[0]);
+                            float sp = 22000 * S.gameSpeed;
+                            eb.vx = (float) Math.cos(ang) * sp; eb.vy = (float) Math.sin(ang) * sp;
+                            eb.life = S.enemyBulletLife(); eb.dmg = S.enemyBulletDamage();
+                            ebullets.add(eb);
+                            sfx.playMG();
+                        }
+                    }
                 }
                 if (!en.isSohid && en.dist > pathTotalLength()) {
                     en.dead = true; escaped++; lives--;
@@ -836,27 +992,29 @@ public class GameView extends View {
                     if (lives <= 0) { lives = 0; gameOver = true; }
                 }
             }
+            // Enemy bullets - mabur terus sampe kena tower / metu map / life entek
+            ArrayList<EBullet> keepEB = new ArrayList<>();
+            for (EBullet eb : ebullets) {
+                eb.x += eb.vx * 0.016f * S.gameSpeed; eb.y += eb.vy * 0.016f * S.gameSpeed; eb.life -= 0.016f * S.gameSpeed;
+                if (eb.life <= 0) continue;
+                if (eb.x < -2000 || eb.x > WORLD_W + 2000 || eb.y < -2000 || eb.y > WORLD_H + 2000) continue;
+                if (eb.towerIdx >= 0 && eb.towerIdx < 20 && towers[eb.towerIdx] != null) {
+                    float dx = eb.x - slots[eb.towerIdx][0], dy = eb.y - slots[eb.towerIdx][1];
+                    if (Math.sqrt(dx * dx + dy * dy) < 2500) {
+                        damageTower(eb.towerIdx, eb.dmg);
+                        continue;
+                    }
+                }
+                keepEB.add(eb);
+            }
+            ebullets = keepEB;
             ArrayList<CBomb> keepCB = new ArrayList<>();
             for (CBomb cb : cBombs) {
                 float dx = cb.tx - cb.x, dy = cb.ty - cb.y;
                 float d = (float) Math.sqrt(dx * dx + dy * dy);
                 if (d < 2500) {
-                    if (cb.towerIdx >= 0 && cb.towerIdx < 20 && towers[cb.towerIdx] != null) {
-                        Tower tw = towers[cb.towerIdx];
-                        tw.hp -= tw.maxHp * 0.80f;
-                        if (tw.hp <= 0) {
-                            tw.hp = 0;
-                            makeBoom(slots[cb.towerIdx][0], slots[cb.towerIdx][1]);
-                            towers[cb.towerIdx] = null;
-                            Toast.makeText(getContext(), "INTERCEPTOR HANCUR KENA BOM CLEVER!", Toast.LENGTH_SHORT).show();
-                        } else {
-                            makeBoom(cb.tx, cb.ty);
-                            Toast.makeText(getContext(), "INTERCEPTOR KENA BOM! HP sisa " + (int) tw.hp, Toast.LENGTH_SHORT).show();
-                        }
-                        saveProgress();
-                    } else {
-                        makeBoom(cb.tx, cb.ty);
-                    }
+                    damageTower(cb.towerIdx, cb.dmg);
+                    makeBoom(cb.tx, cb.ty);
                     continue;
                 }
                 float sp = cb.speed * 0.016f;
@@ -865,6 +1023,20 @@ public class GameView extends View {
                 keepCB.add(cb);
             }
             cBombs = keepCB;
+            // Laser beams - nge-zap terus sampe zap life entek
+            ArrayList<Beam> keepBeam2 = new ArrayList<>();
+            for (Beam bm : beams) {
+                if (nowMs > bm.endTime) continue;
+                if (bm.target == null || bm.target.dead || towers[bm.towerIdx] == null) continue;
+                float[] tpB = posEnemy(bm.target);
+                bm.x2 = tpB[0]; bm.y2 = tpB[1];
+                if (nowMs >= bm.nextTick) {
+                    bm.nextTick = nowMs + 250;
+                    damageEnemy(bm.target, bm.dmgPerTick);
+                }
+                keepBeam2.add(bm);
+            }
+            beams = keepBeam2;
             for (int i = 0; i < 20; i++) {
                 Tower tw = towers[i]; if (tw == null) continue;
                 float interval = 1000f / Math.max(0.1f, tw.fireRate);
@@ -887,39 +1059,62 @@ public class GameView extends View {
                         b.type = 0; b.x = slots[i][0]; b.y = slots[i][1];
                         float ang = (float) Math.atan2(tp[1] - slots[i][1], tp[0] - slots[i][0]) + (rnd.nextFloat() - 0.5f) * 0.12f;
                         float sp = 28000 * S.gameSpeed;
-                        b.vx = (float) Math.cos(ang) * sp; b.vy = (float) Math.sin(ang) * sp; b.life = 1.2f; b.target = target;
+                        b.vx = (float) Math.cos(ang) * sp; b.vy = (float) Math.sin(ang) * sp;
+                        b.life = S.mgBulletLife(); b.target = target; b.dmg = tw.damage;
                         bullets.add(b);
                     }
-                    target.hp -= tw.damage * 0.4f;
-                    if (target.hp <= 0 && !target.dead) { target.dead = true; enemiesKilled++; coin += 20; sfx.playCoin(); makeBoom(tp[0], tp[1]); }
                 } else if (tw.type == 1) {
                     sfx.playLaser();
                     Beam bm = new Beam();
                     bm.x1 = slots[i][0]; bm.y1 = slots[i][1]; bm.x2 = tp[0]; bm.y2 = tp[1]; bm.born = nowMs;
+                    bm.target = target; bm.towerIdx = i;
+                    bm.dmgPerTick = tw.damage / 5f;
+                    bm.nextTick = nowMs;
+                    bm.endTime = nowMs + (long)(S.laserZapLife() * 1000);
                     beams.add(bm);
-                    target.hp -= tw.damage;
-                    if (target.hp <= 0 && !target.dead) { target.dead = true; enemiesKilled++; coin += 20; sfx.playCoin(); makeBoom(tp[0], tp[1]); }
                 } else {
                     sfx.playMissile();
-                    Bullet b = new Bullet();
-                    b.type = 2; b.x = slots[i][0]; b.y = slots[i][1] - 3000;
-                    b.angle = (float) (-Math.PI / 2 + (rnd.nextFloat() - 0.5f));
-                    b.age = 0; b.target = target; b.life = S.missileEndurance;
-                    bullets.add(b);
+                    for (int m = 0; m < 2; m++) {
+                        Bullet b = new Bullet();
+                        b.type = 2; b.x = slots[i][0] + (m == 0 ? -1500 : 1500); b.y = slots[i][1] - 3000;
+                        b.angle = (float) (-Math.PI / 2 + (rnd.nextFloat() - 0.5f));
+                        b.age = 0; b.target = target; b.life = S.missileEndurance; b.dmg = tw.damage;
+                        b.delay = m * 0.35f;
+                        b.speedFactor = 0.5f + rnd.nextFloat() * 0.9f;
+                        bullets.add(b);
+                    }
                 }
             }
             ArrayList<Bullet> keepB = new ArrayList<>();
             for (Bullet b : bullets) {
                 if (b.type == 0) {
+                    // MG bullet - mabur terus, ora ilang mid-air, mung kena target / metu map / life entek
                     b.x += b.vx * 0.016f * S.gameSpeed; b.y += b.vy * 0.016f * S.gameSpeed; b.life -= 0.016f * S.gameSpeed;
-                    if (b.target != null && !b.target.dead) {
-                        float[] tp2 = posEnemy(b.target);
+                    if (b.life <= 0) continue;
+                    if (b.x < -2000 || b.x > WORLD_W + 2000 || b.y < -2000 || b.y > WORLD_H + 2000) continue;
+                    boolean hit = false;
+                    for (Enemy en : enemies) {
+                        if (en.dead) continue;
+                        float[] tp2 = posEnemy(en);
                         float dx = b.x - tp2[0], dy = b.y - tp2[1];
-                        if (Math.sqrt(dx * dx + dy * dy) < 2500) { makeBoom(tp2[0], tp2[1]); continue; }
+                        if (Math.sqrt(dx * dx + dy * dy) < 2500) {
+                            damageEnemy(en, b.dmg);
+                            makeBoom(tp2[0], tp2[1]);
+                            hit = true; break;
+                        }
                     }
-                    if (b.life > 0) keepB.add(b);
+                    if (!hit) keepB.add(b);
                 } else {
+                    if (b.delay > 0) {
+                        b.delay -= 0.016f * S.gameSpeed;
+                        keepB.add(b);
+                        continue;
+                    }
                     b.age += 0.016f * S.gameSpeed; b.life -= 0.016f * S.gameSpeed;
+                    // Speed varies 50% - 140% - alon-alon berubah pas mabur
+                    b.speedFactor += (rnd.nextFloat() - 0.5f) * 0.08f;
+                    if (b.speedFactor < 0.5f) b.speedFactor = 0.5f;
+                    if (b.speedFactor > 1.4f) b.speedFactor = 1.4f;
                     if (b.target == null || b.target.dead) {
                         Enemy nt = findNewTargetForMissile(b);
                         if (nt != null) { b.target = nt; b.ambush = false; }
@@ -930,7 +1125,7 @@ public class GameView extends View {
                             while (diffC > Math.PI) diffC -= Math.PI * 2;
                             while (diffC < -Math.PI) diffC += Math.PI * 2;
                             b.angle += diffC * 0.08f;
-                            float sp0 = S.missileMaxSpeed * 130 * 0.5f * S.gameSpeed;
+                            float sp0 = S.missileMaxSpeed * 130 * 0.5f * S.gameSpeed * b.speedFactor;
                             b.x += (float) Math.cos(b.angle) * sp0 * 0.016f;
                             b.y += (float) Math.sin(b.angle) * sp0 * 0.016f;
                             keepB.add(b);
@@ -953,16 +1148,16 @@ public class GameView extends View {
                         Enemy nt2 = findNewTargetForMissile(b);
                         if (nt2 != null) b.target = nt2;
                         desired = (float) Math.atan2(WORLD_H / 2f - b.y, WORLD_W / 2f - b.x);
-                        sp = S.missileMaxSpeed * 130 * S.gameSpeed;
+                        sp = S.missileMaxSpeed * 130 * S.gameSpeed * b.speedFactor;
                     } else if (distToTarget > 18000 && b.age > 1.0f && b.life > 2) {
                         b.ambush = true;
                         b.angle += 0.08f;
-                        sp = S.missileMaxSpeed * 130 * 0.35f * S.gameSpeed;
+                        sp = S.missileMaxSpeed * 130 * 0.35f * S.gameSpeed * b.speedFactor;
                         desired = b.angle;
                     } else {
                         b.ambush = false;
                         desired = (float) Math.atan2(predY - b.y, predX - b.x);
-                        sp = S.missileMaxSpeed * 130 * S.gameSpeed;
+                        sp = S.missileMaxSpeed * 130 * S.gameSpeed * b.speedFactor;
                     }
                     if (b.age < 0.7f) desired += 1.2f;
                     float diff = desired - b.angle;
@@ -976,9 +1171,8 @@ public class GameView extends View {
                     if (b.y < 1000) b.y = 1000; if (b.y > WORLD_H - 1000) b.y = WORLD_H - 1000;
                     float dx = b.x - tp2[0], dy = b.y - tp2[1];
                     if (Math.sqrt(dx * dx + dy * dy) < 3000) {
-                        b.target.hp -= S.missileDamage;
+                        damageEnemy(b.target, b.dmg);
                         makeBoom(tp2[0], tp2[1]);
-                        if (b.target.hp <= 0 && !b.target.dead) { b.target.dead = true; enemiesKilled++; coin += 20; sfx.playCoin(); makeBoom(tp2[0], tp2[1]); }
                         continue;
                     }
                     keepB.add(b);
@@ -1046,24 +1240,24 @@ public class GameView extends View {
             p.setColor(Color.rgb(255, 120, 0)); cv.drawCircle(bx, by, 5, p);
             p.setColor(Color.YELLOW); cv.drawCircle(bx, by, 2, p);
         }
-        ArrayList<Beam> keepBeam = new ArrayList<>();
-        for (Beam bm : beams) {
-            if (nowMs - bm.born < 160) {
-                keepBeam.add(bm);
-                float x1 = sx(bm.x1), y1 = sy(bm.y1), x2 = sx(bm.x2), y2 = sy(bm.y2);
-                p.setAlpha(255);
-                p.setColor(Color.argb(60, 150, 255, 0)); p.setStrokeWidth(22); p.setStyle(Paint.Style.STROKE);
-                cv.drawLine(x1, y1, x2, y2, p);
-                p.setColor(Color.rgb(200, 255, 60)); p.setStrokeWidth(10);
-                cv.drawLine(x1, y1, x2, y2, p);
-                p.setColor(Color.WHITE); p.setStrokeWidth(3);
-                cv.drawLine(x1, y1, x2, y2, p);
-                p.setStyle(Paint.Style.FILL);
-                p.setColor(Color.rgb(200, 255, 60)); cv.drawCircle(x2, y2, 14, p);
-                p.setColor(Color.WHITE); cv.drawCircle(x2, y2, 6, p);
-            }
+        for (EBullet eb : ebullets) {
+            float bx = sx(eb.x), by = sy(eb.y);
+            p.setAlpha(255); p.setColor(Color.rgb(255, 80, 80)); cv.drawCircle(bx, by, 3, p);
+            p.setColor(Color.WHITE); cv.drawCircle(bx, by, 1.5f, p);
         }
-        beams = keepBeam;
+        for (Beam bm : beams) {
+            float x1 = sx(bm.x1), y1 = sy(bm.y1), x2 = sx(bm.x2), y2 = sy(bm.y2);
+            p.setAlpha(255);
+            p.setColor(Color.argb(60, 150, 255, 0)); p.setStrokeWidth(22); p.setStyle(Paint.Style.STROKE);
+            cv.drawLine(x1, y1, x2, y2, p);
+            p.setColor(Color.rgb(200, 255, 60)); p.setStrokeWidth(10);
+            cv.drawLine(x1, y1, x2, y2, p);
+            p.setColor(Color.WHITE); p.setStrokeWidth(3);
+            cv.drawLine(x1, y1, x2, y2, p);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(Color.rgb(200, 255, 60)); cv.drawCircle(x2, y2, 14, p);
+            p.setColor(Color.WHITE); cv.drawCircle(x2, y2, 6, p);
+        }
         for (Bullet b : bullets) {
             float bx = sx(b.x), by = sy(b.y);
             if (b.type == 0) {
