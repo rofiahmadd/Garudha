@@ -27,6 +27,8 @@ import java.util.Random;
 
 public class GameView extends View {
 
+    public static final String VERSION = "Garuda v199";
+
     public static class S {
         public static int towerHealth = 1000;
         public static int bulletDamage = 500;
@@ -60,7 +62,6 @@ public class GameView extends View {
         public static float laserZapLife() { return missileEndurance * 0.09f; }
         public static float enemyBulletLife() { return missileEndurance * 0.24f; }
         public static float enemyBulletDamage() { return bulletDamage * 0.03f; }
-        // Drone HP anyar
         public static float basicHp() { return towerHealth * 0.32f; }
         public static float cleverHp() { return towerHealth * 0.65f; }
         public static float sohidHp() { return towerHealth * 0.52f; }
@@ -179,6 +180,10 @@ public class GameView extends View {
     }
     SoundFX sfx = new SoundFX();
 
+    // SPLASH SCREEN - fade in / fade out
+    long splashStart = 0;
+    boolean splashDone = false;
+
     float WORLD_W = 100000, WORLD_H = 40000;
     Bitmap[] maps = new Bitmap[4];
     Bitmap[][] towerIcons = new Bitmap[3][3];
@@ -254,6 +259,8 @@ public class GameView extends View {
         super(c);
         ctxRef = c;
         p.setAntiAlias(true);
+        splashStart = System.currentTimeMillis();
+        splashDone = false;
         loadSettings();
         try {
             maps[0] = BitmapFactory.decodeResource(c.getResources(), R.drawable.map1);
@@ -692,7 +699,7 @@ public class GameView extends View {
         EditText e10 = addField(lay, "Default rate of fire", String.valueOf(S.towerFiringRate));
         EditText e11 = addField(lay, "Drones per wave", String.valueOf(S.enemyPerWave));
         EditText e12 = addField(lay, "Wave amount", String.valueOf(S.waveAmount));
-        new AlertDialog.Builder(ctx).setTitle("SETTING - GARUDA YUDHA").setView(scroll)
+        new AlertDialog.Builder(ctx).setTitle("SETTING - GARUDA YUDHA " + VERSION).setView(scroll)
             .setPositiveButton("SAVE", (d, w) -> {
                 try {
                     S.towerHealth = Integer.parseInt(e1.getText().toString());
@@ -763,6 +770,7 @@ public class GameView extends View {
             .setNegativeButton("CANCEL", null).show();
     }
     @Override public boolean onTouchEvent(MotionEvent e) {
+        if (!splashDone) return true;
         if (e.getAction() == MotionEvent.ACTION_DOWN) { pressDownTime = System.currentTimeMillis(); }
         lastInteract = System.currentTimeMillis();
         if (e.getPointerCount() == 2) {
@@ -840,11 +848,50 @@ public class GameView extends View {
         p.setColor(Color.GREEN);
         cv.drawRect(mx - bwHP / 2, my - r - 14, mx - bwHP / 2 + bwHP * hpRatio, my - r - 8, p);
     }
+    void drawSplash(Canvas cv, int W, int H, long nowMs) {
+        long elapsed = nowMs - splashStart;
+        if (elapsed >= 2500) { splashDone = true; return; }
+        int alpha;
+        if (elapsed < 700) alpha = (int)(elapsed / 700f * 255);
+        else if (elapsed < 1700) alpha = 255;
+        else alpha = (int)((2500 - elapsed) / 800f * 255);
+        if (alpha < 0) alpha = 0; if (alpha > 255) alpha = 255;
+        p.setAlpha(255); p.setStyle(Paint.Style.FILL);
+        p.setColor(Color.BLACK); cv.drawRect(0, 0, W, H, p);
+        p.setAlpha(alpha);
+        p.setColor(Color.rgb(255, 200, 0));
+        p.setTextSize(92); p.setFakeBoldText(true);
+        String t1 = "GARUDA";
+        float w1 = p.measureText(t1);
+        cv.drawText(t1, W / 2f - w1 / 2, H / 2f - 60, p);
+        p.setColor(Color.WHITE);
+        p.setTextSize(92);
+        String t2 = "YUDHA";
+        float w2 = p.measureText(t2);
+        cv.drawText(t2, W / 2f - w2 / 2, H / 2f + 40, p);
+        p.setColor(Color.rgb(255, 200, 0));
+        p.setTextSize(38);
+        String t3 = "TOWER DEFENSE  -  " + VERSION;
+        float w3 = p.measureText(t3);
+        cv.drawText(t3, W / 2f - w3 / 2, H / 2f + 110, p);
+        p.setColor(Color.rgb(180, 180, 180));
+        p.setTextSize(30);
+        String t4 = "BELA LANGIT NUSANTARA";
+        float w4 = p.measureText(t4);
+        cv.drawText(t4, W / 2f - w4 / 2, H / 2f + 160, p);
+        p.setAlpha(255);
+        p.setStyle(Paint.Style.FILL);
+    }
     @Override protected void onDraw(Canvas cv) {
         super.onDraw(cv);
         int W = getWidth(), H = getHeight();
         if (W == 0 || H == 0) return;
         long nowMs = System.currentTimeMillis();
+        if (!splashDone) {
+            drawSplash(cv, W, H, nowMs);
+            postInvalidateDelayed(16);
+            return;
+        }
         if (buttonsVisible && nowMs - lastInteract > 4300) buttonsVisible = false;
         if (gameOver) { showGameOver(); }
         if (victory) { showVictory(); }
@@ -911,7 +958,6 @@ public class GameView extends View {
                 if (en.dead) continue;
                 float step = stepBase * en.speedFactor;
                 if (en.isSohid) {
-                    // Sohid: ngenteni sedetik, terus ngebut golek rute aman
                     if (!en.isWaiting && nowMs > en.waitTimer) {
                         en.isWaiting = true;
                         en.waitTimer = nowMs + 500 + rnd.nextInt(500);
@@ -956,7 +1002,6 @@ public class GameView extends View {
                     else if (en.droneState == 2) en.dist += step * 1.9f;
                     else en.dist += step * 1.15f;
                     if (en.dist < -2000) en.dist = -2000;
-                    // Clever: 2 bom per serangan, rate 80%, bar entek reload iso nyerang meneh
                     if (nowMs > en.bombTimer) {
                         float[] ep = posEnemy(en);
                         float detect = S.detectionRange * 0.66f;
@@ -978,7 +1023,6 @@ public class GameView extends View {
                             if (en.bombsLeft > 0) {
                                 en.bombTimer = nowMs + 400;
                             } else {
-                                // Reload 2 bom anyar - rate 80%
                                 float reloadMs = 1000f / Math.max(0.1f, S.towerFiringRate * 0.80f);
                                 en.bombTimer = nowMs + (long) reloadMs;
                                 en.bombsLeft = 2;
@@ -988,8 +1032,6 @@ public class GameView extends View {
                         }
                     }
                 } else {
-                    // Basic X - mung maju, kiri, kanan, ORA iso mundur
-                    // Ngindari peluru tower
                     float[] ep0 = posEnemy(en);
                     en.dodgeOffset *= 0.92f;
                     for (Bullet b : bullets) {
@@ -1014,7 +1056,6 @@ public class GameView extends View {
                             if (d < bestD) { bestD = d; bestIdx = ti; }
                         }
                         if (bestIdx >= 0 && bestD < detectB * detectB) {
-                            // 2 peluru per shot
                             for (int k = 0; k < 2; k++) {
                                 EBullet eb = new EBullet();
                                 eb.x = ep[0]; eb.y = ep[1]; eb.towerIdx = bestIdx;
@@ -1456,7 +1497,7 @@ public class GameView extends View {
             p.setColor(Color.argb(220, 0, 0, 0));
             cv.drawRoundRect(new RectF(15, 15, W - 15, 95), 20, 20, p);
             p.setColor(Color.WHITE); p.setTextSize(32); p.setFakeBoldText(true);
-            cv.drawText(mapName() + " | Coin: " + coin + " | Wave " + wave + "/" + S.waveAmount + " | Drone " + spawnedInWave + "/" + S.enemyPerWave + " | Drone Down: " + enemiesKilled, 30, 58, p);
+            cv.drawText(mapName() + " | " + VERSION + " | Coin: " + coin + " | Wave " + wave + "/" + S.waveAmount + " | Drone Down: " + enemiesKilled, 30, 58, p);
             p.setColor(lives <= 5 ? Color.RED : Color.YELLOW);
             p.setTextSize(30);
             cv.drawText("Lives: " + lives + "  |  Drone Lolos: " + escaped + "/20  |  Clever: " + countDrones() + " | Sohid: " + countSohid() + " | Target Clever: " + cleverTargetInWave + " Sohid: " + sohidTargetInWave, 30, 88, p);
