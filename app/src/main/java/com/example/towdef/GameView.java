@@ -28,7 +28,6 @@ import java.util.Random;
 public class GameView extends View {
 
     public static class S {
-        // SETTING BARU - PRESET GAME READY
         public static int towerHealth = 1000;
         public static int bulletDamage = 500;
         public static int basicTowerPrice = 1000;
@@ -38,7 +37,6 @@ public class GameView extends View {
         public static float detectionRange = 8000;
         public static float missileMaxSpeed = 200;
         public static float enemyWalkingSpeed = 210;
-        // Sing isih kepake - dikunci
         public static int enemyBaselineStrength = 600;
         public static int mgDamage = 500;
         public static int laserDamage = 500;
@@ -197,7 +195,7 @@ public class GameView extends View {
     }
     ArrayList<Enemy> enemies = new ArrayList<>();
     float spawnTimer = 0;
-    static class Tower { int type; int level; float value; float damage; float range; long lastShot; float hp; float maxHp; }
+    static class Tower { int type; int level; float value; float damage; float range; long lastShot; float hp; float maxHp; float fireRate; }
     Tower[] towers = new Tower[20];
     static class Bullet { float x, y, vx, vy; float life; int type; Enemy target; float age; float angle; boolean ambush = false; }
     ArrayList<Bullet> bullets = new ArrayList<>();
@@ -334,6 +332,17 @@ public class GameView extends View {
         float spd = S.enemyWalkingSpeed * 0.36f * S.gameSpeed * (en.isDrone ? 1.15f : 1.0f);
         return new float[]{ dx / len * spd, dy / len * spd };
     }
+    // UPGRADE RUMUS - Lv1: +27% cost 137%, Lv2: +37% cost 137%, Lv3: +45% cost 135%
+    float upgradeBonusFor(int towerLevel) {
+        if (towerLevel == 1) return 0.27f;
+        if (towerLevel == 2) return 0.37f;
+        return 0.45f;
+    }
+    float upgradeCostMultFor(int towerLevel) {
+        if (towerLevel == 1) return 1.37f;
+        if (towerLevel == 2) return 1.37f;
+        return 1.35f;
+    }
     void saveProgress() {
         try {
             SharedPreferences sp = ctxRef.getSharedPreferences("garudha_save", Context.MODE_PRIVATE);
@@ -351,7 +360,7 @@ public class GameView extends View {
             StringBuilder sb = new StringBuilder();
             for (int i = 0; i < 20; i++) {
                 if (towers[i] == null) sb.append("x,");
-                else sb.append(towers[i].type).append(":").append(towers[i].level).append(":").append((int) towers[i].value).append(":").append((int) towers[i].damage).append(":").append((int) towers[i].range).append(":").append((int) towers[i].hp).append(",");
+                else sb.append(towers[i].type).append(":").append(towers[i].level).append(":").append((int) towers[i].value).append(":").append((int) towers[i].damage).append(":").append((int) towers[i].range).append(":").append((int) towers[i].hp).append(":").append(towers[i].fireRate).append(",");
             }
             ed.putString("towers", sb.toString());
             StringBuilder sb2 = new StringBuilder();
@@ -389,6 +398,7 @@ public class GameView extends View {
                         tw.type = Integer.parseInt(d[0]); tw.level = Integer.parseInt(d[1]);
                         tw.value = Float.parseFloat(d[2]); tw.damage = Float.parseFloat(d[3]); tw.range = Float.parseFloat(d[4]);
                         tw.maxHp = S.towerHealth; tw.hp = d.length >= 6 ? Float.parseFloat(d[5]) : S.towerHealth;
+                        tw.fireRate = d.length >= 7 ? Float.parseFloat(d[6]) : S.towerFiringRate;
                         towers[i] = tw;
                     }
                 }
@@ -549,7 +559,6 @@ public class GameView extends View {
         EditText e11 = addField(lay, "Drones per wave", String.valueOf(S.enemyPerWave));
         EditText e12 = addField(lay, "Wave amount", String.valueOf(S.waveAmount));
         EditText e13 = addField(lay, "Interceptor Firing Rate", String.valueOf(S.towerFiringRate));
-        EditText e14 = addField(lay, "Drone baseline strength (HP)", String.valueOf(S.enemyBaselineStrength));
         new AlertDialog.Builder(ctx).setTitle("SETTING - GARUDA YUDHA").setView(scroll)
             .setPositiveButton("SAVE", (d, w) -> {
                 try {
@@ -567,7 +576,6 @@ public class GameView extends View {
                     S.enemyPerWave = Integer.parseInt(e11.getText().toString());
                     S.waveAmount = Integer.parseInt(e12.getText().toString());
                     S.towerFiringRate = Float.parseFloat(e13.getText().toString());
-                    S.enemyBaselineStrength = Integer.parseInt(e14.getText().toString());
                     Toast.makeText(ctx, "Setting disimpen! RESTART ben kepake.", Toast.LENGTH_SHORT).show();
                 } catch (Exception ex) { Toast.makeText(ctx, "Input salah", Toast.LENGTH_SHORT).show(); }
             })
@@ -591,25 +599,34 @@ public class GameView extends View {
             coin -= price;
             Tower tw = new Tower();
             tw.type = which; tw.level = 1; tw.value = price; tw.damage = damageFor(which); tw.range = S.detectionRange; tw.lastShot = 0;
-            tw.maxHp = S.towerHealth; tw.hp = S.towerHealth;
+            tw.maxHp = S.towerHealth; tw.hp = S.towerHealth; tw.fireRate = S.towerFiringRate;
             towers[idx] = tw; sfx.playBuild(); sfx.playCoin(); saveProgress(); invalidate();
         }).setNegativeButton("CANCEL", null).show();
     }
     void showTowerDialog(int idx) {
         Tower tw = towers[idx]; if (tw == null) return;
-        float up = tw.value * 1.26f, sell = tw.value * 0.78f;
-        String msg = towerName(tw.type) + " Lv." + tw.level + "\nNilai: " + (int) tw.value + "\nDamage: " + (int) tw.damage + " | Range: " + (int) tw.range + " | HP: " + (int) tw.hp + "/" + (int) tw.maxHp
-            + "\n\nUPGRADE cost: " + (int) up + " coin -> Damage, Range, Power x1.39\nSELL dapat: " + (int) sell + " coin (78%)";
-        new AlertDialog.Builder(getContext()).setTitle("Interceptor - Upgrade / Sell").setMessage(msg)
-            .setPositiveButton("UPGRADE (" + (int) up + ")", (d, w) -> {
+        float sell = tw.value * 0.78f;
+        boolean isMax = tw.level >= 4;
+        float bonus = isMax ? 0 : upgradeBonusFor(tw.level);
+        float costMult = isMax ? 0 : upgradeCostMultFor(tw.level);
+        float up = isMax ? 0 : tw.value * costMult;
+        String msg = towerName(tw.type) + " Lv." + tw.level + (isMax ? " (MAX)" : "") + "\nNilai: " + (int) tw.value + "\nDamage: " + (int) tw.damage + " | Range: " + (int) tw.range + " | Rate: " + String.format("%.2f", tw.fireRate) + " | HP: " + (int) tw.hp + "/" + (int) tw.maxHp
+            + (isMax ? "\n\nWIS MAX - Ora iso upgrade meneh (3x upgrade kelar)"
+            : "\n\nUPGRADE Lv." + tw.level + " -> Lv." + (tw.level + 1) + " cost: " + (int) up + " coin\n+ " + (int)(bonus*100) + "% Damage, Range, Rate of Fire")
+            + "\nSELL dapat: " + (int) sell + " coin (78%)";
+        AlertDialog.Builder b = new AlertDialog.Builder(getContext()).setTitle("Interceptor - Upgrade / Sell").setMessage(msg);
+        if (!isMax) {
+            b.setPositiveButton("UPGRADE (" + (int) up + ")", (d, w) -> {
                 if (coin < up) { Toast.makeText(getContext(), "Coin kurang!", Toast.LENGTH_SHORT).show(); return; }
-                coin -= up; tw.value += up; tw.level++; tw.damage *= 1.39f; tw.range *= 1.39f;
-                tw.maxHp *= 1.2f; tw.hp = tw.maxHp;
+                float bon = upgradeBonusFor(tw.level);
+                coin -= up; tw.value += up; tw.level++;
+                tw.damage *= (1f + bon); tw.range *= (1f + bon); tw.fireRate *= (1f + bon);
                 sfx.playUpgrade();
-                Toast.makeText(getContext(), "Upgrade! Lv." + tw.level + " Dmg " + (int) tw.damage, Toast.LENGTH_SHORT).show();
+                Toast.makeText(getContext(), "Upgrade! Lv." + tw.level + " Dmg " + (int) tw.damage + " Range " + (int) tw.range + " Rate " + String.format("%.2f", tw.fireRate), Toast.LENGTH_SHORT).show();
                 saveProgress(); invalidate();
-            })
-            .setNeutralButton("SELL (+" + (int) sell + ")", (d, w) -> { coin += (int) sell; towers[idx] = null; sfx.playSell(); sfx.playCoin(); Toast.makeText(getContext(), "Didol +" + (int) sell, Toast.LENGTH_SHORT).show(); saveProgress(); invalidate(); })
+            });
+        }
+        b.setNeutralButton("SELL (+" + (int) sell + ")", (d, w) -> { coin += (int) sell; towers[idx] = null; sfx.playSell(); sfx.playCoin(); Toast.makeText(getContext(), "Didol +" + (int) sell, Toast.LENGTH_SHORT).show(); saveProgress(); invalidate(); })
             .setNegativeButton("CANCEL", null).show();
     }
     @Override public boolean onTouchEvent(MotionEvent e) {
@@ -848,9 +865,9 @@ public class GameView extends View {
                 keepCB.add(cb);
             }
             cBombs = keepCB;
-            float interval = 1000f / Math.max(0.1f, S.towerFiringRate);
             for (int i = 0; i < 20; i++) {
                 Tower tw = towers[i]; if (tw == null) continue;
+                float interval = 1000f / Math.max(0.1f, tw.fireRate);
                 if (nowMs - tw.lastShot < interval) continue;
                 Enemy target = null; float best = 999999;
                 for (Enemy en : enemies) {
