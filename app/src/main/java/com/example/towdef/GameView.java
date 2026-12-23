@@ -64,7 +64,7 @@ public class GameView extends View {
         public static float enemyBulletDamage() { return bulletDamage * 0.03f; }
         public static float basicHp() { return towerHealth * 0.32f; }
         public static float cleverHp() { return towerHealth * 0.65f; }
-        public static float sohidHp() { return towerHealth * 0.52f; }
+        public static float sohidHp() { return towerHealth * 0.40f; }
         public static void resetToDefaults() {
             towerHealth = 1000; bulletDamage = 500; basicTowerPrice = 1000;
             gameSpeed = 1.0f; missileEndurance = 14.3f; playerInitialCoin = 12000;
@@ -411,7 +411,8 @@ public class GameView extends View {
         en.sohidAngleDeg = pickSohidAngle();
         en.angle = (float) Math.toRadians(en.sohidAngleDeg);
         en.speedMult = 1.0f;
-        en.speedFactor = 1.45f + rnd.nextFloat() * (3.10f - 1.45f);
+        // SOHID V2: Speed 195% - 310% dari drone max speed di SETTING
+        en.speedFactor = 1.95f + rnd.nextFloat() * (3.10f - 1.95f);
         en.turnsLeft = 3 + rnd.nextInt(5);
         en.distToNextTurn = 9000 + rnd.nextFloat() * 9000;
         en.maxHp = S.sohidHp();
@@ -973,12 +974,15 @@ public class GameView extends View {
                 if (en.isSohid) {
                     if (!en.isWaiting && nowMs > en.waitTimer) {
                         en.isWaiting = true;
-                        en.waitTimer = nowMs + 500 + rnd.nextInt(500);
+                        // SOHID V2: mandek cuma 0.37 detik
+                        en.waitTimer = nowMs + 370;
                     } else if (en.isWaiting && nowMs > en.waitTimer) {
                         en.isWaiting = false;
                         en.waitTimer = nowMs + 2500 + rnd.nextInt(3000);
                         en.sohidAngleDeg = pickSohidAngle();
                         en.angle = (float) Math.toRadians(en.sohidAngleDeg);
+                        // SOHID V2: bar mandek langsung tancap gas +35%, max 400%
+                        en.speedFactor = Math.min(4.0f, en.speedFactor * 1.35f);
                     }
                     float spd = en.isWaiting ? 0 : step;
                     en.sx += (float) Math.cos(en.angle) * spd;
