@@ -180,7 +180,7 @@ public class GameView extends View {
     }
     SoundFX sfx = new SoundFX();
 
-    // SPLASH SCREEN V2 - 0-1.2 fade in, 1.2-3.0 hold, 3.0-3.7 fade out, +1.0 wait
+    // SPLASH V4 - 0-1.7 fade in, 1.7-6.3 hold, 6.3-7.0 fade out, +2.0 wait
     long splashStart = 0;
     boolean splashDone = false;
     long gameplayStartTime = 0;
@@ -262,7 +262,7 @@ public class GameView extends View {
         p.setAntiAlias(true);
         splashStart = System.currentTimeMillis();
         splashDone = false;
-        gameplayStartTime = splashStart + 3700 + 1000;
+        gameplayStartTime = splashStart + 7000 + 2000;
         loadSettings();
         try {
             maps[0] = BitmapFactory.decodeResource(c.getResources(), R.drawable.map1);
@@ -547,8 +547,11 @@ public class GameView extends View {
     int towerColor(int type) { if (type == 0) return Color.rgb(255, 180, 0); if (type == 1) return Color.rgb(150, 255, 0); return Color.rgb(180, 80, 255); }
     public void pickNewMap() {
         int old = mapId;
-        mapId = rnd.nextInt(4);
+        int nm = old;
+        int tries = 0;
+        while (nm == old && tries < 20) { nm = rnd.nextInt(4); tries++; }
         lastMapId = old;
+        mapId = nm;
         randomizeSlots();
         rollCleverTarget();
         rollSohidTarget();
@@ -561,7 +564,7 @@ public class GameView extends View {
         lastInteract = System.currentTimeMillis(); buttonsVisible = true;
         clearSave();
     }
-    public void restartGame() { pickNewMap(); invalidate(); }
+    public void restartGame() { pickNewMapExcludeLast(); invalidate(); }
     float sx(float wx) { return wx / WORLD_W * getWidth(); }
     float sy(float wy) { return wy / WORLD_H * getHeight(); }
     String mapName() { if (mapId == 0) return "SECTOR 1 - PANTAI"; if (mapId == 1) return "SECTOR 2 - PEDESAAN"; if (mapId == 2) return "SECTOR 3 - SALJU NATAL"; return "SECTOR 4 - JAKARTA"; }
@@ -661,9 +664,10 @@ public class GameView extends View {
         victoryShown = true;
         sfx.playVictory();
         clearSave();
-        new AlertDialog.Builder(getContext()).setTitle("VICTORY! GARUDA MENANG!").setMessage("Kabeh " + S.waveAmount + " wave kelar! " + S.enemyPerWave * S.waveAmount + " drone dirilis.\nDrone dihancurkan: " + enemiesKilled + "\nDrone lolos: " + escaped + "\n\nMain lagi map anyar?")
+        String oldMap = mapName();
+        new AlertDialog.Builder(getContext()).setTitle("VICTORY! GARUDA MENANG!").setMessage("Kabeh " + S.waveAmount + " wave kelar! " + S.enemyPerWave * S.waveAmount + " drone dirilis.\nDrone dihancurkan: " + enemiesKilled + "\nDrone lolos: " + escaped + "\nMap tadi: " + oldMap + "\n\nMain lagi map BARU (beda karo map tadi)?")
             .setCancelable(false)
-            .setPositiveButton("MAIN LAGI", (d, w) -> restartGame())
+            .setPositiveButton("MAIN LAGI - MAP BARU", (d, w) -> pickNewMapExcludeLast())
             .setNegativeButton("QUIT", (d, w) -> ((Activity) getContext()).finish()).show();
     }
     RectF btnQuit, btnPause, btnSetting, btnRestart;
@@ -674,7 +678,7 @@ public class GameView extends View {
             .setNegativeButton("NO", null).show();
     }
     void showRestartDialog() {
-        new AlertDialog.Builder(getContext()).setTitle("RESTART MISSION?").setMessage("Yakin restart? Coin + interceptor balek awal. Posisi interceptor placeholder diacak lagi. Save lama dihapus.")
+        new AlertDialog.Builder(getContext()).setTitle("RESTART MISSION?").setMessage("Yakin restart? Coin + interceptor balek awal. Posisi interceptor placeholder diacak lagi. Save lama dihapus. Map bakal BEDA karo map saiki.")
             .setPositiveButton("SURE", (d, w) -> restartGame())
             .setNegativeButton("CANCEL", null).show();
     }
@@ -853,11 +857,11 @@ public class GameView extends View {
     }
     void drawSplash(Canvas cv, int W, int H, long nowMs) {
         long elapsed = nowMs - splashStart;
-        if (elapsed >= 3700) { splashDone = true; return; }
+        if (elapsed >= 7000) { splashDone = true; return; }
         int alpha;
-        if (elapsed < 1200) alpha = (int)(elapsed / 1200f * 255);
-        else if (elapsed < 3000) alpha = 255;
-        else alpha = (int)((3700 - elapsed) / 700f * 255);
+        if (elapsed < 1700) alpha = (int)(elapsed / 1700f * 255);
+        else if (elapsed < 6300) alpha = 255;
+        else alpha = (int)((7000 - elapsed) / 700f * 255);
         if (alpha < 0) alpha = 0; if (alpha > 255) alpha = 255;
         p.setAlpha(255); p.setStyle(Paint.Style.FILL);
         p.setColor(Color.BLACK); cv.drawRect(0, 0, W, H, p);
@@ -874,7 +878,7 @@ public class GameView extends View {
         cv.drawText(t2, W / 2f - w2 / 2, H / 2f + 40, p);
         p.setColor(Color.rgb(255, 200, 0));
         p.setTextSize(38);
-        String t3 = "TOWER DEFENSE  -  " + VERSION + " - rofi indonesa";
+        String t3 = "DRONE WARS + " + VERSION + " - rofi indonesa";
         float w3 = p.measureText(t3);
         cv.drawText(t3, W / 2f - w3 / 2, H / 2f + 110, p);
         p.setColor(Color.rgb(180, 180, 180));
