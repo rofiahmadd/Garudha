@@ -180,9 +180,10 @@ public class GameView extends View {
     }
     SoundFX sfx = new SoundFX();
 
-    // SPLASH SCREEN - fade in / fade out
+    // SPLASH SCREEN V2 - 0-1.2 fade in, 1.2-3.0 hold, 3.0-3.7 fade out, +1.0 wait
     long splashStart = 0;
     boolean splashDone = false;
+    long gameplayStartTime = 0;
 
     float WORLD_W = 100000, WORLD_H = 40000;
     Bitmap[] maps = new Bitmap[4];
@@ -261,6 +262,7 @@ public class GameView extends View {
         p.setAntiAlias(true);
         splashStart = System.currentTimeMillis();
         splashDone = false;
+        gameplayStartTime = splashStart + 3700 + 1000;
         loadSettings();
         try {
             maps[0] = BitmapFactory.decodeResource(c.getResources(), R.drawable.map1);
@@ -771,6 +773,7 @@ public class GameView extends View {
     }
     @Override public boolean onTouchEvent(MotionEvent e) {
         if (!splashDone) return true;
+        if (System.currentTimeMillis() < gameplayStartTime) return true;
         if (e.getAction() == MotionEvent.ACTION_DOWN) { pressDownTime = System.currentTimeMillis(); }
         lastInteract = System.currentTimeMillis();
         if (e.getPointerCount() == 2) {
@@ -850,11 +853,11 @@ public class GameView extends View {
     }
     void drawSplash(Canvas cv, int W, int H, long nowMs) {
         long elapsed = nowMs - splashStart;
-        if (elapsed >= 2500) { splashDone = true; return; }
+        if (elapsed >= 3700) { splashDone = true; return; }
         int alpha;
-        if (elapsed < 700) alpha = (int)(elapsed / 700f * 255);
-        else if (elapsed < 1700) alpha = 255;
-        else alpha = (int)((2500 - elapsed) / 800f * 255);
+        if (elapsed < 1200) alpha = (int)(elapsed / 1200f * 255);
+        else if (elapsed < 3000) alpha = 255;
+        else alpha = (int)((3700 - elapsed) / 700f * 255);
         if (alpha < 0) alpha = 0; if (alpha > 255) alpha = 255;
         p.setAlpha(255); p.setStyle(Paint.Style.FILL);
         p.setColor(Color.BLACK); cv.drawRect(0, 0, W, H, p);
@@ -871,7 +874,7 @@ public class GameView extends View {
         cv.drawText(t2, W / 2f - w2 / 2, H / 2f + 40, p);
         p.setColor(Color.rgb(255, 200, 0));
         p.setTextSize(38);
-        String t3 = "TOWER DEFENSE  -  " + VERSION;
+        String t3 = "TOWER DEFENSE  -  " + VERSION + " - rofi indonesa";
         float w3 = p.measureText(t3);
         cv.drawText(t3, W / 2f - w3 / 2, H / 2f + 110, p);
         p.setColor(Color.rgb(180, 180, 180));
@@ -889,6 +892,12 @@ public class GameView extends View {
         long nowMs = System.currentTimeMillis();
         if (!splashDone) {
             drawSplash(cv, W, H, nowMs);
+            postInvalidateDelayed(16);
+            return;
+        }
+        if (nowMs < gameplayStartTime) {
+            p.setAlpha(255); p.setStyle(Paint.Style.FILL);
+            p.setColor(Color.BLACK); cv.drawRect(0, 0, W, H, p);
             postInvalidateDelayed(16);
             return;
         }
