@@ -206,6 +206,7 @@ public class GameView extends View {
             S.enemyPerWave = sp.getInt("enemyPerWave", S.enemyPerWave); S.waveAmount = sp.getInt("waveAmount", S.waveAmount);
         } catch (Exception e) { }
     }
+    public void saveProgressPublic() { saveProgress(); }
     void saveProgress() {
         try {
             SharedPreferences sp = getContext().getSharedPreferences("garudha_save", 0);
