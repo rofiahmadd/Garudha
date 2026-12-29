@@ -780,7 +780,7 @@ public class GameView extends View {
             invalidate();
         }).setNegativeButton("CANCEL", null).show();
     }
-        static class SoundFX {
+            static class SoundFX {
         AudioTrack at;
         int sr = 8000;
         boolean ok = false;
@@ -790,7 +790,9 @@ public class GameView extends View {
                 at = new AudioTrack(AudioManager.STREAM_MUSIC, sr, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT, buf, AudioTrack.MODE_STREAM);
                 at.play();
                 ok = true;
-            } catch (Exception e) { ok = false; }
+            } catch (Exception e) {
+                ok = false;
+            }
         }
         void playTone(float freq, int durMs, int vol) {
             if (!ok) return;
@@ -803,10 +805,15 @@ public class GameView extends View {
                     buf[i] = (short) (Math.sin(2 * Math.PI * freq * t) * vol * env);
                 }
                 at.write(buf, 0, n);
-            } catch (Exception e) { }
-            {
-        void playShoot() { playTone(800 + (float) (Math.random() * 200), 60, 3000); }
-        void playCoin() { playTone(1200, 80, 2500); }
+            } catch (Exception e) {
+            }
+        }
+        void playShoot() {
+            playTone(900, 60, 3000);
+        }
+        void playCoin() {
+            playTone(1200, 80, 2500);
+        }
         void playKaboom() {
             if (!ok) return;
             try {
@@ -817,12 +824,15 @@ public class GameView extends View {
                     buf[i] = (short) ((Math.random() * 2 - 1) * 12000 * env);
                 }
                 at.write(buf, 0, n);
-            } catch (Exception e) { }
+            } catch (Exception e) {
+            }
         }
-        void playMissile() { playTone(200, 300, 2500); }
+        void playMissile() {
+            playTone(200, 300, 2500);
+        }
     }
     SoundFX sfx = new SoundFX();
-
+    
     boolean hit(RectF r, float x, float y) {
         if (r == null) return false;
         return r.contains(x, y);
