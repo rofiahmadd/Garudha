@@ -804,8 +804,8 @@ public class GameView extends View {
                 }
                 at.write(buf, 0, n);
             } catch (Exception e) { }
-        }
-        void playShoot() { playTone(800 + rnd.nextFloat() * 200, 60, 3000); }
+            {
+        void playShoot() { playTone(800 + (float) (Math.random() * 200), 60, 3000); }
         void playCoin() { playTone(1200, 80, 2500); }
         void playKaboom() {
             if (!ok) return;
