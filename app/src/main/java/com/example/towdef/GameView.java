@@ -1788,19 +1788,17 @@ public class GameView extends View {
             }
 
             if (bm.target == null) {
-                beams.remove(i);
                 continue;
             }
 
             if (bm.target.dead) {
-                beams.remove(i);
                 continue;
             }
 
             if (now >= bm.nextTick) {
                 bm.nextTick = now + 100;
 
-                damageEnemy(bm.target, bm.dmgPerTick);
+                damageEnemy(bm.target, bm.dmgPerTick * 0.1f);
 
                 float[] tp;
                 tp = posEnemy(bm.target);
@@ -1818,7 +1816,7 @@ public class GameView extends View {
             Boom b;
             b = booms.get(i);
 
-            if (System.currentTimeMillis() - b.born > 500) {
+            if (now - b.born > 500) {
                 booms.remove(i);
             }
         }
@@ -1840,32 +1838,25 @@ public class GameView extends View {
             float d;
             d = (float) Math.sqrt(dx * dx + dy * dy);
 
-            if (d < 1500) {
+            if (d < 500) {
                 Tower tw;
-                tw = null;
-
-                if (cb.towerIdx >= 0 && cb.towerIdx < 20) {
-                    tw = towers[cb.towerIdx];
-                }
+                tw = towers[cb.towerIdx];
 
                 if (tw != null) {
-                    towers[cb.towerIdx] = null;
-                    makeBoom(cb.tx, cb.ty);
-                    Toast.makeText(ctx, "Tower kena bom drone!", Toast.LENGTH_SHORT).show();
+                    tw.level = tw.level - 1;
+
+                    if (tw.level <= 0) {
+                        towers[cb.towerIdx] = null;
+                    }
                 }
 
+                makeBoom(cb.x, cb.y);
                 cBombs.remove(i);
                 continue;
             }
 
-            float vx;
-            vx = dx / d * cb.speed;
-
-            float vy;
-            vy = dy / d * cb.speed;
-
-            cb.x = cb.x + vx * dt * speedMultiplier;
-            cb.y = cb.y + vy * dt * speedMultiplier;
+            cb.x = cb.x + dx / d * cb.speed * dt * speedMultiplier;
+            cb.y = cb.y + dy / d * cb.speed * dt * speedMultiplier;
         }
 
         // ============================================================
@@ -1888,26 +1879,42 @@ public class GameView extends View {
         }
 
         // ============================================================
-        // WAVE SELESAI ? LANJUT WAVE BERIKUTNYA
+        // WAVE BERIKUTNYA
         // ============================================================
+
+        boolean allDead;
+        allDead = true;
+
+        for (Enemy en : enemies) {
+            if (!en.dead) {
+                allDead = false;
+                break;
+            }
+        }
 
         if (spawnedInWave >= S.enemyPerWave) {
             if (sohidSpawnedInWave >= sohidTargetInWave) {
-                if (enemies.size() == 0) {
+                if (allDead) {
                     wave = wave + 1;
 
-                    if (wave > 10) {
-                        victory = true;
-                        saveProgress();
-                    } else {
-                        gold = gold + 100;
+                    gold = gold + 100 + wave * 20;
 
-                        Toast.makeText(ctx, "Wave " + wave, Toast.LENGTH_SHORT).show();
-
-                        spawnWave();
-                        saveProgress();
-                    }
+                    spawnWave();
+                    saveProgress();
                 }
+            }
+        }
+
+        if (lives <= 0) {
+            if (!gameOver) {
+                gameOver = true;
+                showGameOver();
+            }
+        }
+
+        if (wave > 20) {
+            if (!victory) {
+                victory = true;
             }
         }
     }
@@ -1919,106 +1926,134 @@ public class GameView extends View {
     @Override
     protected void onDraw(Canvas c) {
 
-        // Pengaman splash
+        // Pengaman splash - walau update() macet, splash tetep ilang 7 detik
         if (!splashDone && System.currentTimeMillis() - splashStart > 7000) {
             splashDone = true;
             gameplayStartTime = System.currentTimeMillis() + 2000;
         }
 
-        // SPLASH GARUDA
+        // Background
+        c.drawColor(Color.rgb(20, 40, 20));
+
         if (!splashDone) {
-            c.drawColor(Color.BLACK);
-
-            textPaint.setTextSize(90);
-            textPaint.setTextAlign(Paint.Align.CENTER);
-
-            c.drawText("GARUDA", getWidth() / 2, getHeight() / 2 - 50, textPaint);
-            c.drawText("TOWER DEFENSE", getWidth() / 2, getHeight() / 2 + 60, textPaint);
-
-            textPaint.setTextSize(42);
-            c.drawText("Memuat...", getWidth() / 2, getHeight() / 2 + 150, textPaint);
-
+            drawSplash(c);
             return;
         }
 
-        // Background
-        c.drawColor(Color.rgb(20, 80, 30));
-
-        // Simpan kamera
         c.save();
         c.translate(getWidth() / 2 + offX, getHeight() / 2 + offY);
         c.scale(zoom, zoom);
         c.translate(-getWidth() / 2, -getHeight() / 2);
 
-        float sx;
-        sx = getWidth() / WORLD_W;
+        drawMap(c);
+        drawSlots(c);
+        drawTowers(c);
+        drawEnemies(c);
+        drawBullets(c);
+        drawBeams(c);
+        drawBooms(c);
 
-        float sy;
-        sy = getHeight() / WORLD_H;
+        c.restore();
 
-        // Gambar jalan
-        paint.setColor(Color.rgb(120, 90, 40));
-        paint.setStrokeWidth(8000 * sx);
+        drawHUD(c);
+        drawButtons(c);
 
-        Path path;
-        path = new Path();
-
-        float[] p0;
-        p0 = pathPoint(0);
-
-        path.moveTo(p0[0] * sx, p0[1] * sy);
-
-        for (float dd = 0; dd < pathTotalLength(); dd = dd + 10000) {
-            float[] pp;
-            pp = pathPoint(dd);
-
-            path.lineTo(pp[0] * sx, pp[1] * sy);
+        if (waitingForGoPlay) {
+            drawGoPlay(c);
         }
 
-        c.drawPath(path, paint);
+        if (statsVisible) {
+            drawStats(c);
+        }
 
-        // Gambar slot + tower
+        if (paused) {
+            drawPause(c);
+        }
+    }
+
+    void drawSplash(Canvas c) {
+        c.drawColor(Color.BLACK);
+
+        textPaint.setTextSize(90);
+        textPaint.setTextAlign(Paint.Align.CENTER);
+
+        c.drawText("GARUDA", getWidth() / 2, getHeight() / 2 - 40, textPaint);
+        c.drawText("TOWER DEFENSE", getWidth() / 2, getHeight() / 2 + 60, textPaint);
+
+        textPaint.setTextSize(42);
+        c.drawText("Loading...", getWidth() / 2, getHeight() / 2 + 150, textPaint);
+    }
+
+    void drawMap(Canvas c) {
+        paint.setColor(Color.rgb(40, 90, 40));
+        c.drawRect(0, 0, getWidth(), getHeight(), paint);
+
+        // Jalan
+        paint.setColor(Color.rgb(120, 100, 60));
+        paint.setStrokeWidth(120);
+        c.drawLine(0, 200, 400, 200, paint);
+        c.drawLine(400, 200, 400, 600, paint);
+        c.drawLine(400, 600, 800, 600, paint);
+    }
+
+    void drawSlots(Canvas c) {
         for (int i = 0; i < 20; i++) {
-            float x;
-            x = slots[i][0] * sx;
+            float sx;
+            sx = slots[i][0] / WORLD_W * getWidth();
 
-            float y;
-            y = slots[i][1] * sy;
+            float sy;
+            sy = slots[i][1] / WORLD_H * getHeight();
 
             Tower tw;
             tw = towers[i];
 
             if (tw == null) {
-                paint.setColor(Color.argb(120, 255, 255, 255));
-                c.drawCircle(x, y, 3000 * sx, paint);
-
-                paint.setColor(Color.WHITE);
+                paint.setColor(Color.argb(80, 255, 255, 255));
                 paint.setStyle(Paint.Style.STROKE);
                 paint.setStrokeWidth(4);
-                c.drawCircle(x, y, 3000 * sx, paint);
+                c.drawCircle(sx, sy, 60, paint);
                 paint.setStyle(Paint.Style.FILL);
-            } else {
-                if (tw.type == 0) {
-                    paint.setColor(Color.YELLOW);
-                }
-
-                if (tw.type == 1) {
-                    paint.setColor(Color.CYAN);
-                }
-
-                if (tw.type == 2) {
-                    paint.setColor(Color.MAGENTA);
-                }
-
-                c.drawCircle(x, y, 3500 * sx, paint);
-
-                textPaint.setTextSize(40);
-                textPaint.setTextAlign(Paint.Align.CENTER);
-                c.drawText("Lv " + tw.level, x, y + 15, textPaint);
             }
         }
+    }
 
-        // Gambar musuh
+    void drawTowers(Canvas c) {
+        for (int i = 0; i < 20; i++) {
+            Tower tw;
+            tw = towers[i];
+
+            if (tw == null) {
+                continue;
+            }
+
+            float sx;
+            sx = slots[i][0] / WORLD_W * getWidth();
+
+            float sy;
+            sy = slots[i][1] / WORLD_H * getHeight();
+
+            if (tw.type == 0) {
+                paint.setColor(Color.BLUE);
+            }
+
+            if (tw.type == 1) {
+                paint.setColor(Color.CYAN);
+            }
+
+            if (tw.type == 2) {
+                paint.setColor(Color.RED);
+            }
+
+            c.drawCircle(sx, sy, 55, paint);
+
+            paint.setColor(Color.WHITE);
+            paint.setTextSize(28);
+            paint.setTextAlign(Paint.Align.CENTER);
+            c.drawText("Lv" + tw.level, sx, sy + 8, paint);
+        }
+    }
+
+    void drawEnemies(Canvas c) {
         for (Enemy en : enemies) {
             if (en.dead) {
                 continue;
@@ -2027,192 +2062,164 @@ public class GameView extends View {
             float[] pp;
             pp = posEnemy(en);
 
-            float ex;
-            ex = pp[0] * sx;
+            float sx;
+            sx = pp[0] / WORLD_W * getWidth();
 
-            float ey;
-            ey = pp[1] * sy;
+            float sy;
+            sy = pp[1] / WORLD_H * getHeight();
 
             if (en.isSohid) {
-                paint.setColor(Color.RED);
+                paint.setColor(Color.MAGENTA);
             } else if (en.isDrone) {
-                paint.setColor(Color.GRAY);
+                paint.setColor(Color.YELLOW);
             } else {
-                paint.setColor(Color.BLACK);
+                paint.setColor(Color.rgb(200, 30, 30));
             }
 
-            c.drawCircle(ex, ey, 2000 * sx, paint);
+            c.drawCircle(sx, sy, 40, paint);
 
             // HP bar
-            float hpRatio;
-            hpRatio = en.hp / en.maxHp;
-
-            if (hpRatio < 0) {
-                hpRatio = 0;
-            }
-
-            paint.setColor(Color.RED);
-            c.drawRect(ex - 2000 * sx, ey - 3500 * sy, ex + 2000 * sx, ey - 2800 * sy, paint);
-
             paint.setColor(Color.GREEN);
-            c.drawRect(ex - 2000 * sx, ey - 3500 * sy, ex - 2000 * sx + 4000 * sx * hpRatio, ey - 2800 * sy, paint);
+            c.drawRect(sx - 40, sy - 60, sx - 40 + 80 * (en.hp / en.maxHp), sy - 50, paint);
         }
+    }
 
-        // Gambar bullet
+    void drawBullets(Canvas c) {
         paint.setColor(Color.YELLOW);
 
         for (Bullet b : bullets) {
-            c.drawCircle(b.x * sx, b.y * sy, 800 * sx, paint);
-        }
+            float sx;
+            sx = b.x / WORLD_W * getWidth();
 
-        // Gambar beam
+            float sy;
+            sy = b.y / WORLD_H * getHeight();
+
+            c.drawCircle(sx, sy, 12, paint);
+        }
+    }
+
+    void drawBeams(Canvas c) {
         paint.setColor(Color.CYAN);
-        paint.setStrokeWidth(12);
+        paint.setStrokeWidth(8);
 
         for (Beam bm : beams) {
-            c.drawLine(bm.x1 * sx, bm.y1 * sy, bm.x2 * sx, bm.y2 * sy, paint);
+            float x1;
+            x1 = bm.x1 / WORLD_W * getWidth();
+
+            float y1;
+            y1 = bm.y1 / WORLD_H * getHeight();
+
+            float x2;
+            x2 = bm.x2 / WORLD_W * getWidth();
+
+            float y2;
+            y2 = bm.y2 / WORLD_H * getHeight();
+
+            c.drawLine(x1, y1, x2, y2, paint);
         }
+    }
 
-        // Gambar cBombs
-        paint.setColor(Color.RED);
+    void drawBooms(Canvas c) {
+        for (Boom b : booms) {
+            float sx;
+            sx = b.x / WORLD_W * getWidth();
 
-        for (CBomb cb : cBombs) {
-            c.drawCircle(cb.x * sx, cb.y * sy, 1200 * sx, paint);
-        }
+            float sy;
+            sy = b.y / WORLD_H * getHeight();
 
-        // Gambar booms
-        paint.setColor(Color.argb(120, 255, 150, 0));
-
-        for (Boom bo : booms) {
             long age;
-            age = System.currentTimeMillis() - bo.born;
+            age = System.currentTimeMillis() - b.born;
 
-            float rr;
-            rr = bo.maxR * age / 500f;
+            float r;
+            r = age / 500f * 100;
 
-            c.drawCircle(bo.x * sx, bo.y * sy, rr * sx, paint);
+            paint.setColor(Color.argb(150, 255, 120, 0));
+            c.drawCircle(sx, sy, r, paint);
         }
+    }
 
-        c.restore();
-
-        // ============================================================
-        // HUD ATAS
-        // ============================================================
-
-        paint.setColor(Color.argb(180, 0, 0, 0));
-        c.drawRect(0, 0, getWidth(), 130, paint);
-
+    void drawHUD(Canvas c) {
         textPaint.setTextSize(42);
         textPaint.setTextAlign(Paint.Align.LEFT);
         textPaint.setColor(Color.WHITE);
 
         c.drawText("Gold: " + gold, 20, 60, textPaint);
         c.drawText("Lives: " + lives, 20, 110, textPaint);
-        c.drawText("Wave: " + wave, getWidth() / 2 - 80, 60, textPaint);
-        c.drawText("Kills: " + kills, getWidth() / 2 - 80, 110, textPaint);
-
-        // Tombol - TANPA + TOWER
-        if (buttonsVisible) {
-            float bw;
-            bw = 180;
-
-            float bh;
-            bh = 90;
-
-            float top;
-            top = 150;
-
-            btnQuit.set(20, top, 20 + bw, top + bh);
-            drawButton(c, btnQuit, "Quit");
-
-            btnPause.set(220, top, 220 + bw, top + bh);
-            drawButton(c, btnPause, paused ? "Play" : "Pause");
-
-            btnSetting.set(420, top, 420 + bw, top + bh);
-            drawButton(c, btnSetting, "Setting");
-
-            btnRestart.set(620, top, 620 + bw, top + bh);
-            drawButton(c, btnRestart, "Restart");
-
-            btnStats.set(820, top, 820 + bw, top + bh);
-            drawButton(c, btnStats, "Stats");
-        }
-
-        // Go Play
-        if (waitingForGoPlay) {
-            float gw;
-            gw = 500;
-
-            float gh;
-            gh = 140;
-
-            btnGoPlay.set(getWidth() / 2 - gw / 2, getHeight() / 2 - gh / 2, getWidth() / 2 + gw / 2, getHeight() / 2 + gh / 2);
-
-            drawButton(c, btnGoPlay, "Go Play!");
-        } else {
-            btnGoPlay.set(0, 0, 0, 0);
-        }
-
-        // Stats popup
-        if (statsVisible) {
-            paint.setColor(Color.argb(220, 0, 0, 0));
-            c.drawRect(getWidth() / 2 - 400, getHeight() / 2 - 250, getWidth() / 2 + 400, getHeight() / 2 + 250, paint);
-
-            textPaint.setTextAlign(Paint.Align.CENTER);
-
-            c.drawText("STATS", getWidth() / 2, getHeight() / 2 - 180, textPaint);
-            c.drawText("Total Kills: " + totalKills, getWidth() / 2, getHeight() / 2 - 100, textPaint);
-            c.drawText("Escaped: " + escaped, getWidth() / 2, getHeight() / 2 - 30, textPaint);
-            c.drawText("Wave: " + wave, getWidth() / 2, getHeight() / 2 + 40, textPaint);
-            c.drawText("Gold: " + gold, getWidth() / 2, getHeight() / 2 + 110, textPaint);
-        }
-
-        // Pause text
-        if (paused) {
-            textPaint.setTextSize(80);
-            textPaint.setTextAlign(Paint.Align.CENTER);
-            c.drawText("PAUSED", getWidth() / 2, getHeight() / 2, textPaint);
-        }
-
-        // Game Over text
-        if (gameOver) {
-            textPaint.setTextSize(80);
-            textPaint.setTextAlign(Paint.Align.CENTER);
-            c.drawText("GAME OVER", getWidth() / 2, getHeight() / 2, textPaint);
-        }
-
-        // Victory text
-        if (victory) {
-            textPaint.setTextSize(80);
-            textPaint.setTextAlign(Paint.Align.CENTER);
-            c.drawText("VICTORY!", getWidth() / 2, getHeight() / 2, textPaint);
-        }
+        c.drawText("Wave: " + wave, 20, 160, textPaint);
+        c.drawText("Kills: " + kills, 20, 210, textPaint);
     }
 
-    // ============================================================
-    // DRAW BUTTON HELPER
-    // ============================================================
+    void drawButtons(Canvas c) {
+        if (!buttonsVisible) {
+            return;
+        }
 
-    void drawButton(Canvas c, RectF r, String label) {
+        float y;
+        y = getHeight() - 140;
+
+        float w;
+        w = 160;
+
+        float h;
+        h = 90;
+
+        btnQuit.set(20, y, 20 + w, y + h);
+        btnPause.set(200, y, 200 + w, y + h);
+        btnSetting.set(380, y, 380 + w, y + h);
+        btnRestart.set(560, y, 560 + w, y + h);
+        btnStats.set(740, y, 740 + w, y + h);
+
+        drawBtn(c, btnQuit, "Quit");
+        drawBtn(c, btnPause, paused ? "Play" : "Pause");
+        drawBtn(c, btnSetting, "Set");
+        drawBtn(c, btnRestart, "Restart");
+        drawBtn(c, btnStats, "Stats");
+    }
+
+    void drawBtn(Canvas c, RectF r, String label) {
         paint.setColor(Color.rgb(60, 60, 60));
-        c.drawRoundRect(r, 20, 20, paint);
+        c.drawRoundRect(r, 16, 16, paint);
 
         paint.setColor(Color.WHITE);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(3);
-        c.drawRoundRect(r, 20, 20, paint);
+        c.drawRoundRect(r, 16, 16, paint);
         paint.setStyle(Paint.Style.FILL);
 
-        textPaint.setTextSize(36);
+        textPaint.setTextSize(34);
         textPaint.setTextAlign(Paint.Align.CENTER);
-        textPaint.setColor(Color.WHITE);
+        c.drawText(label, r.centerX(), r.centerY() + 12, textPaint);
+    }
 
-        float cx;
-        cx = r.centerX();
+    void drawGoPlay(Canvas c) {
+        float w;
+        w = 400;
 
-        float cy;
-        cy = r.centerY() + 12;
+        float h;
+        h = 120;
 
-        c.drawText(label, cx, cy, textPaint);
+        btnGoPlay.set(getWidth() / 2 - w / 2, getHeight() / 2 + 200, getWidth() / 2 + w / 2, getHeight() / 2 + 200 + h);
+
+        drawBtn(c, btnGoPlay, "GO PLAY!");
+    }
+
+    void drawStats(Canvas c) {
+        paint.setColor(Color.argb(200, 0, 0, 0));
+        c.drawRect(100, 200, getWidth() - 100, 600, paint);
+
+        textPaint.setTextAlign(Paint.Align.LEFT);
+        textPaint.setTextSize(40);
+
+        c.drawText("Total Kills: " + totalKills, 150, 300, textPaint);
+        c.drawText("Escaped: " + escaped, 150, 360, textPaint);
+        c.drawText("Wave: " + wave, 150, 420, textPaint);
+    }
+
+    void drawPause(Canvas c) {
+        textPaint.setTextSize(90);
+        textPaint.setTextAlign(Paint.Align.CENTER);
+        c.drawText("PAUSED", getWidth() / 2, getHeight() / 2, textPaint);
     }
 }
+
+        
