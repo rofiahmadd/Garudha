@@ -980,16 +980,16 @@ public class GameView extends View {
             lastSave = System.currentTimeMillis();
             saveProgress();
         }
-        if (waitingForGoPlay) return;
-        if (paused) return;
-        if (gameOver || victory) return;
-        if (!splashDone) {
+                if (!splashDone) {
             if (now - splashStart > 7000) {
                 splashDone = true;
                 gameplayStartTime = now + 2000;
             }
             return;
         }
+        if (waitingForGoPlay) return;
+        if (paused) return;
+        if (gameOver || victory) return;
         if (now < gameplayStartTime) return;
         if (now - lastInteract > 4500) buttonsVisible = false;
         else buttonsVisible = true;
