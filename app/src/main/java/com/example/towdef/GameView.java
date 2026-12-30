@@ -2220,6 +2220,21 @@ public class GameView extends View {
         textPaint.setTextAlign(Paint.Align.CENTER);
         c.drawText("PAUSED", getWidth() / 2, getHeight() / 2, textPaint);
     }
+    public void saveProgressPublic() {
+        try {
+            android.content.SharedPreferences prefs = ctx.getSharedPreferences("towdef_save", android.content.Context.MODE_PRIVATE);
+            prefs.edit()
+                .putInt("gold", gold)
+                .putInt("lives", lives)
+                .putInt("wave", wave)
+                .putInt("kills", kills)
+                .putInt("totalKills", totalKills)
+                .putInt("escaped", escaped)
+                .apply();
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
 }
 
         
