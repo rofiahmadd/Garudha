@@ -1,21 +1,13 @@
 package com.example.towdef;
 
-import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Context;
-import android.content.DialogInterface;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
-import android.graphics.Path;
 import android.graphics.RectF;
-import android.graphics.Typeface;
-import android.media.AudioFormat;
-import android.media.AudioManager;
-import android.media.AudioTrack;
 import android.os.Handler;
 import android.util.AttributeSet;
 import android.view.MotionEvent;
@@ -25,2216 +17,719 @@ import java.util.ArrayList;
 import java.util.Random;
 
 public class GameView extends View {
-
-    // ============================================================
-    // FIELD UTAMA
-    // ============================================================
-
     Context ctx;
     Handler handler = new Handler();
     Random rnd = new Random();
-
     Paint paint = new Paint();
     Paint textPaint = new Paint();
-    Paint btnPaint = new Paint();
 
-    // Ukuran dunia
     static final float WORLD_W = 100000f;
     static final float WORLD_H = 100000f;
-
-    // Kamera / Zoom
-    float zoom = 1.0f;
-    float offX = 0;
-    float offY = 0;
-    float lastX = 0;
-    float lastY = 0;
-    float lastDist = 0;
+    float zoom = 1.0f, offX = 0, offY = 0;
+    float lastX = 0, lastY = 0, lastDist = 0;
     boolean isZooming = false;
 
-    // Interaksi
-    long lastInteract = 0;
-    long pressDownTime = 0;
-    boolean buttonsVisible = true;
-
-    // Splash
+    // Splash: 0-1.2 fade in, 1.2-3.0 GARUDA YUDHA v199, 3.0-3.7 fade out
     boolean splashDone = false;
     long splashStart = 0;
 
-    // Game State
-    boolean paused = false;
-    boolean gameOver = false;
-    boolean victory = false;
+    boolean paused = false, gameOver = false, victory = false;
     boolean waitingForGoPlay = true;
     long gameplayStartTime = 0;
     boolean statsVisible = false;
+    boolean settingVisible = false;
+    boolean showResetConfirm = false;
 
-    // Resource
-    int gold = 500;
+    // === SETTING - DEFAULT PRESET (spec mbah) ===
+    float setTowerHP = 1000f;
+    float setBulletDamage = 500f;
+    float setStandardCost = 1000f;
+    float setGameSpeed = 1.0f;
+    float setMissileLife = 14.3f; // detik
+    float setInitialCoins = 12000f;
+    float setDetectionRange = 16500f;
+    float setMissileSpeed = 200f; // unit/detik
+    float setDroneSpeed = 210f; // unit/detik
+    float setBaseROF = 1.0f; // tembakan per detik (base)
+    int lastMapIndex = -1;
+    int currentMap = 1;
+
+    // Resource game
+    float gold = 12000f;
     int lives = 20;
-    int wave = 1;
-    int kills = 0;
-    int escaped = 0;
-    int totalKills = 0;
-
-    // Wave
+    int wave = 1, kills = 0, escaped = 0, totalKills = 0;
     int spawnedInWave = 0;
-    int cleverSpawnedInWave = 0;
-    int cleverTargetInWave = 0;
-    int sohidSpawnedInWave = 0;
-    int sohidTargetInWave = 0;
-    float spawnTimer = 0;
-    float sohidSpawnTimer = 0;
+    long lastSpawn = 0;
 
-    // Save
-    long lastSave = 0;
-
-    // Slot tower 20 biji
-    float[][] slots = new float[20][2];
-    Tower[] towers = new Tower[20];
-
-    // List entity
+    // Lists
+    ArrayList<Tower> towers = new ArrayList<>();
     ArrayList<Enemy> enemies = new ArrayList<>();
     ArrayList<Bullet> bullets = new ArrayList<>();
     ArrayList<Beam> beams = new ArrayList<>();
-    ArrayList<CBomb> cBombs = new ArrayList<>();
     ArrayList<Boom> booms = new ArrayList<>();
-    ArrayList<EBullet> ebullets = new ArrayList<>();
+    ArrayList<Missile> missiles = new ArrayList<>();
 
-    // Tombol
-    RectF btnQuit = new RectF();
-    RectF btnPause = new RectF();
-    RectF btnSetting = new RectF();
-    RectF btnRestart = new RectF();
-    RectF btnStats = new RectF();
-    RectF btnGoPlay = new RectF();
+    // Bitmaps - dari drawable mbah
+    Bitmap bmpMap1, bmpMap2, bmpMap3, bmpMap4, bmpSplash;
+    Bitmap[] bmpMG = new Bitmap[3];
+    Bitmap[] bmpLaser = new Bitmap[3];
+    Bitmap[] bmpMissile = new Bitmap[3];
 
-    // Gambar
-    Bitmap bmpGaruda = null;
-    Bitmap bmpBg = null;
+    // UI rects
+    RectF btnQuit = new RectF(), btnPause = new RectF(), btnSetting = new RectF();
+    RectF btnRestart = new RectF(), btnStats = new RectF(), btnGoPlay = new RectF();
+    RectF btnReset = new RectF(), btnCloseSetting = new RectF();
+    RectF btnBuyMG = new RectF(), btnBuyLaser = new RectF(), btnBuyMissile = new RectF();
+    RectF btnUpgrade = new RectF(), btnSell = new RectF(), btnCancelSel = new RectF();
+    RectF btnResetYes = new RectF(), btnResetNo = new RectF();
 
-    // ============================================================
-    // CONSTRUCTOR
-    // ============================================================
+    int selectedBuyType = 0; // 0=none, 1=MG, 2=Laser, 3=Missile
+    Tower selectedTower = null;
+    long lastInteract = 0;
 
     public GameView(Context context) {
         super(context);
-        init(context);
+        ctx = context;
+        init();
     }
-
     public GameView(Context context, AttributeSet attrs) {
         super(context, attrs);
-        init(context);
-    }
-
-    void init(Context context) {
         ctx = context;
+        init();
+    }
+    void init() {
         splashStart = System.currentTimeMillis();
-        lastInteract = System.currentTimeMillis();
-        lastSave = System.currentTimeMillis();
-
-        textPaint.setColor(Color.WHITE);
-        textPaint.setTextSize(42);
-        textPaint.setTypeface(Typeface.DEFAULT_BOLD);
-        textPaint.setAntiAlias(true);
-
-        paint.setAntiAlias(true);
-
-        // Isi slot 20 posisi
-        // Baris 1
-        slots[0][0] = 15000;
-        slots[0][1] = 15000;
-
-        slots[1][0] = 30000;
-        slots[1][1] = 15000;
-
-        slots[2][0] = 45000;
-        slots[2][1] = 15000;
-
-        slots[3][0] = 60000;
-        slots[3][1] = 15000;
-
-        slots[4][0] = 75000;
-        slots[4][1] = 15000;
-
-        // Baris 2
-        slots[5][0] = 15000;
-        slots[5][1] = 35000;
-
-        slots[6][0] = 30000;
-        slots[6][1] = 35000;
-
-        slots[7][0] = 45000;
-        slots[7][1] = 35000;
-
-        slots[8][0] = 60000;
-        slots[8][1] = 35000;
-
-        slots[9][0] = 75000;
-        slots[9][1] = 35000;
-
-        // Baris 3
-        slots[10][0] = 15000;
-        slots[10][1] = 55000;
-
-        slots[11][0] = 30000;
-        slots[11][1] = 55000;
-
-        slots[12][0] = 45000;
-        slots[12][1] = 55000;
-
-        slots[13][0] = 60000;
-        slots[13][1] = 55000;
-
-        slots[14][0] = 75000;
-        slots[14][1] = 55000;
-
-        // Baris 4
-        slots[15][0] = 15000;
-        slots[15][1] = 75000;
-
-        slots[16][0] = 30000;
-        slots[16][1] = 75000;
-
-        slots[17][0] = 45000;
-        slots[17][1] = 75000;
-
-        slots[18][0] = 60000;
-        slots[18][1] = 75000;
-
-        slots[19][0] = 75000;
-        slots[19][1] = 75000;
-
-        loadProgress();
-        spawnWave();
-        startLoop();
+        loadSettings();
+        gold = setInitialCoins;
+        pickNewMap();
+        loadBitmaps();
+        handler.postDelayed(loop, 16);
     }
-
-    // ============================================================
-    // GAME LOOP
-    // ============================================================
-
-    void startLoop() {
-        handler.post(new Runnable() {
-            @Override
-            public void run() {
-                float dt = 0.016f;
-                float speedMultiplier = 1.0f;
-                update(dt, speedMultiplier);
-                invalidate();
-                handler.postDelayed(this, 16);
-            }
-        });
-    }
-
-    // ============================================================
-    // SETTINGS
-    // ============================================================
-
-    static class S {
-        static float gameSpeed = 1.0f;
-        static float towerFiringRate = 1.0f;
-        static int enemyPerWave = 12;
-        static float missileEndurance = 5.0f;
-        static float missileMaxSpeed = 3.0f;
-        static float enemyWalkingSpeed = 5000f;
-        static float enemyBulletDamage = 10f;
-
-        static float basicHp() {
-            return 100f;
-        }
-
-        static float mgBulletLife() {
-            return 2.0f;
-        }
-
-        static float laserZapLife() {
-            return 0.3f;
-        }
-
-        static float enemyBulletDamage() {
-            return enemyBulletDamage;
-        }
-    }
-
-    // ============================================================
-    // CLASS ENTITY
-    // ============================================================
-
-    static class Enemy {
-        float dist = 0;
-        float hp = 100;
-        float maxHp = 100;
-        float speedMult = 1.0f;
-        float speedFactor = 1.0f;
-        float targetLane = 0;
-        float curvePhase = 0;
-        float phase = 0;
-        float wobbleAmp = 1000;
-        boolean dead = false;
-        boolean isDrone = false;
-        int droneState = 0;
-        long droneTimer = 0;
-        float sideLane = 0;
-        float smoothLane = 0;
-        boolean hasBomb = false;
-
-        // Sohid
-        boolean isSohid = false;
-        float sx = 0;
-        float sy = 0;
-        float angle = 0;
-        float distToNextTurn = 10000;
-        int turnsLeft = 3;
-        boolean isWaiting = false;
-        long waitTimer = 0;
-    }
-
-    static class Tower {
-        int type = 0;
-        float damage = 30;
-        float range = 15000;
-        float fireRate = 1.0f;
-        long lastShot = 0;
-        int level = 1;
-    }
-
-    static class Bullet {
-        float x = 0;
-        float y = 0;
-        float vx = 0;
-        float vy = 0;
-        float life = 2;
-        float age = 0;
-        float angle = 0;
-        float delay = 0;
-        int type = 0;
-        int loiterIdx = 0;
-        float dmg = 30;
-        Enemy target = null;
-    }
-
-    static class Beam {
-        float x1 = 0;
-        float y1 = 0;
-        float x2 = 0;
-        float y2 = 0;
-        long born = 0;
-        long endTime = 0;
-        long nextTick = 0;
-        float dmgPerTick = 10;
-        int towerIdx = 0;
-        Enemy target = null;
-    }
-
-    static class CBomb {
-        float x = 0;
-        float y = 0;
-        float tx = 0;
-        float ty = 0;
-        int towerIdx = 0;
-        float speed = 8000;
-        float dmg = 20;
-    }
-
-    static class Boom {
-        float x = 0;
-        float y = 0;
-        long born = 0;
-        float maxR = 3000;
-    }
-
-    static class EBullet {
-        float x = 0;
-        float y = 0;
-        float vx = 0;
-        float vy = 0;
-        float dmg = 10;
-        float life = 3;
-        float age = 0;
-    }
-        // ============================================================
-    // SAVE / LOAD
-    // ============================================================
-
-    void saveProgress() {
+    void loadBitmaps() {
         try {
-            SharedPreferences sp;
-            sp = ctx.getSharedPreferences("TD_SAVE", Context.MODE_PRIVATE);
-            SharedPreferences.Editor ed;
-            ed = sp.edit();
-
-            ed.putInt("gold", gold);
-            ed.putInt("lives", lives);
-            ed.putInt("wave", wave);
-            ed.putInt("kills", kills);
-            ed.putInt("totalKills", totalKills);
-
-            // Simpan tower
-            for (int i = 0; i < 20; i++) {
-                Tower tw;
-                tw = towers[i];
-
-                if (tw == null) {
-                    ed.putInt("tower_" + i + "_type", -1);
-                } else {
-                    ed.putInt("tower_" + i + "_type", tw.type);
-                    ed.putInt("tower_" + i + "_level", tw.level);
-                }
+            bmpMap1 = loadBmp("map1"); bmpMap2 = loadBmp("map2");
+            bmpMap3 = loadBmp("map3"); bmpMap4 = loadBmp("map4");
+            bmpSplash = loadBmp("splash_poster");
+            for (int i = 0; i < 3; i++) {
+                bmpMG[i] = loadBmp("mg_" + i);
+                bmpLaser[i] = loadBmp("laser_" + i);
+                bmpMissile[i] = loadBmp("missile_" + i);
             }
-
-            ed.apply();
-        } catch (Exception e) {
-            // Diam saja, ben ora crash
-        }
+        } catch (Exception e) { e.printStackTrace(); }
     }
-
-    void loadProgress() {
-        try {
-            SharedPreferences sp;
-            sp = ctx.getSharedPreferences("TD_SAVE", Context.MODE_PRIVATE);
-
-            gold = sp.getInt("gold", 500);
-            lives = sp.getInt("lives", 20);
-            wave = sp.getInt("wave", 1);
-            kills = sp.getInt("kills", 0);
-            totalKills = sp.getInt("totalKills", 0);
-
-            for (int i = 0; i < 20; i++) {
-                int t;
-                t = sp.getInt("tower_" + i + "_type", -1);
-
-                if (t == -1) {
-                    towers[i] = null;
-                } else {
-                    Tower tw;
-                    tw = new Tower();
-                    tw.type = t;
-                    tw.level = sp.getInt("tower_" + i + "_level", 1);
-
-                    if (tw.type == 0) {
-                        tw.damage = 30 + (tw.level - 1) * 15;
-                        tw.range = 15000;
-                        tw.fireRate = 1.0f;
-                    }
-
-                    if (tw.type == 1) {
-                        tw.damage = 25 + (tw.level - 1) * 12;
-                        tw.range = 18000;
-                        tw.fireRate = 1.0f;
-                    }
-
-                    if (tw.type == 2) {
-                        tw.damage = 60 + (tw.level - 1) * 30;
-                        tw.range = 22000;
-                        tw.fireRate = 0.5f;
-                    }
-
-                    towers[i] = tw;
-                }
-            }
-        } catch (Exception e) {
-            // Diam saja
-        }
+    Bitmap loadBmp(String name) {
+        int id = ctx.getResources().getIdentifier(name, "drawable", ctx.getPackageName());
+        if (id == 0) return null;
+        return BitmapFactory.decodeResource(ctx.getResources(), id);
     }
-
-    void resetGame() {
-        gold = 500;
-        lives = 20;
-        wave = 1;
-        kills = 0;
-        totalKills = 0;
-        escaped = 0;
-
-        for (int i = 0; i < 20; i++) {
-            towers[i] = null;
-        }
-
-        enemies.clear();
-        bullets.clear();
-        beams.clear();
-        cBombs.clear();
-        booms.clear();
-        ebullets.clear();
-
-        gameOver = false;
-        victory = false;
-        paused = false;
-        waitingForGoPlay = true;
-
-        splashDone = true;
-
-        gameplayStartTime = System.currentTimeMillis() + 2000;
-
-        spawnWave();
-        saveProgress();
-        invalidate();
+    // --- PART 1 END, lanjut PART 2 ---
+        // ===== SETTINGS SAVE / LOAD =====
+    void saveSettings() {
+        SharedPreferences p = ctx.getSharedPreferences("garuda_setting", Context.MODE_PRIVATE);
+        p.edit()
+            .putFloat("hp", setTowerHP)
+            .putFloat("dmg", setBulletDamage)
+            .putFloat("cost", setStandardCost)
+            .putFloat("speed", setGameSpeed)
+            .putFloat("mlife", setMissileLife)
+            .putFloat("coins", setInitialCoins)
+            .putFloat("range", setDetectionRange)
+            .putFloat("mspeed", setMissileSpeed)
+            .putFloat("dspeed", setDroneSpeed)
+            .putInt("lastMap", lastMapIndex)
+            .apply();
     }
-
-    // ============================================================
-    // ROLL WAVE
-    // ============================================================
-
-    void rollCleverTarget() {
-        cleverTargetInWave = 2 + rnd.nextInt(3);
+    void loadSettings() {
+        SharedPreferences p = ctx.getSharedPreferences("garuda_setting", Context.MODE_PRIVATE);
+        setTowerHP = p.getFloat("hp", 1000f);
+        setBulletDamage = p.getFloat("dmg", 500f);
+        setStandardCost = p.getFloat("cost", 1000f);
+        setGameSpeed = p.getFloat("speed", 1.0f);
+        setMissileLife = p.getFloat("mlife", 14.3f);
+        setInitialCoins = p.getFloat("coins", 12000f);
+        setDetectionRange = p.getFloat("range", 16500f);
+        setMissileSpeed = p.getFloat("mspeed", 200f);
+        setDroneSpeed = p.getFloat("dspeed", 210f);
+        lastMapIndex = p.getInt("lastMap", -1);
     }
-
-    void rollSohidTarget() {
-        sohidTargetInWave = 1 + rnd.nextInt(2);
-        sohidSpawnedInWave = 0;
+    void resetAllSettings() {
+        // Balekno ke default spec mbah
+        setTowerHP = 1000f; setBulletDamage = 500f;
+        setStandardCost = 1000f; setGameSpeed = 1.0f;
+        setMissileLife = 14.3f; setInitialCoins = 12000f;
+        setDetectionRange = 16500f; setMissileSpeed = 200f;
+        setDroneSpeed = 210f;
+        saveSettings();
+        resetGameplay();
+        Toast.makeText(ctx, "RESET: Setting + Game dibalekno default", Toast.LENGTH_SHORT).show();
     }
-
-    Enemy makeSohid() {
-        Enemy en;
-        en = new Enemy();
-
-        en.isSohid = true;
-        en.sx = -5000;
-        en.sy = 20000 + rnd.nextFloat() * 60000;
-        en.angle = 0;
-        en.distToNextTurn = 9000 + rnd.nextFloat() * 9000;
-        en.turnsLeft = 3;
-        en.isWaiting = false;
-        en.speedFactor = 0.9f + rnd.nextFloat() * 0.2f;
-        en.maxHp = S.basicHp() * 2.5f;
-        en.hp = en.maxHp;
-        en.dead = false;
-
-        return en;
+    void pickNewMap() {
+        int n;
+        do { n = 1 + rnd.nextInt(4); } while (n == lastMapIndex);
+        lastMapIndex = n; currentMap = n;
+        saveSettings();
     }
-
-    // ============================================================
-    // PATH / POSISI MUSUH
-    // ============================================================
-
-    float pathTotalLength() {
-        return 180000f;
-    }
-
-    float[] pathPoint(float dist) {
-        float[] p;
-        p = new float[2];
-
-        if (dist < 40000) {
-            p[0] = dist;
-            p[1] = 20000;
-            return p;
-        }
-
-        if (dist < 80000) {
-            p[0] = 40000;
-            p[1] = 20000 + (dist - 40000);
-            return p;
-        }
-
-        if (dist < 120000) {
-            p[0] = 40000 + (dist - 80000);
-            p[1] = 60000;
-            return p;
-        }
-
-        if (dist < 160000) {
-            p[0] = 80000;
-            p[1] = 60000 + (dist - 120000);
-            return p;
-        }
-
-        p[0] = 80000 + (dist - 160000);
-        p[1] = 100000 - 10000;
-
-        return p;
-    }
-
-    float[] posEnemy(Enemy en) {
-        float[] p;
-        p = new float[2];
-
-        if (en.isSohid) {
-            p[0] = en.sx;
-            p[1] = en.sy;
-            return p;
-        }
-
-        float[] base;
-        base = pathPoint(en.dist);
-
-        float wob;
-        wob = (float) Math.sin(en.dist * 0.0002f + en.phase);
-        wob = wob * en.wobbleAmp;
-
-        float lane;
-        lane = en.smoothLane;
-
-        if (en.isDrone) {
-            lane = en.smoothLane;
-        } else {
-            lane = en.targetLane * 0.3f;
-        }
-
-        p[0] = base[0] + wob * 0.2f;
-        p[1] = base[1] + wob * 0.2f + lane;
-
-        return p;
-    }
-
-    // ============================================================
-    // DAMAGE / BOOM / MISSILE
-    // ============================================================
-
-    void damageEnemy(Enemy en, float dmg) {
-        if (en == null) {
-            return;
-        }
-
-        if (en.dead) {
-            return;
-        }
-
-        en.hp = en.hp - dmg;
-
-        if (en.hp <= 0) {
-            en.dead = true;
-
-            kills++;
-            totalKills++;
-
-            gold = gold + 20;
-
-            if (sfx != null) {
-                sfx.playCoin();
-            }
-        }
-    }
-
-    void makeBoom(float x, float y) {
-        Boom b;
-        b = new Boom();
-
-        b.x = x;
-        b.y = y;
-        b.born = System.currentTimeMillis();
-        b.maxR = 3000;
-
-        booms.add(b);
-
-        if (sfx != null) {
-            sfx.playKaboom();
-        }
-    }
-
-    Enemy findNewTargetForMissile(Bullet b) {
-        Enemy best;
-        best = null;
-
-        float bestD;
-        bestD = 99999999f;
-
-        for (Enemy en : enemies) {
-            if (en.dead) {
-                continue;
-            }
-
-            float[] pp;
-            pp = posEnemy(en);
-
-            float dx;
-            dx = pp[0] - b.x;
-
-            float dy;
-            dy = pp[1] - b.y;
-
-            float d;
-            d = dx * dx + dy * dy;
-
-            if (d < bestD) {
-                bestD = d;
-                best = en;
-            }
-        }
-
-        return best;
-    }
-
-    float[] loiterPoint(int idx) {
-        float[] p;
-        p = new float[2];
-
-        if (idx == 0) {
-            p[0] = 30000;
-            p[1] = 30000;
-        }
-
-        if (idx == 1) {
-            p[0] = 60000;
-            p[1] = 50000;
-        }
-
-        if (idx == 2) {
-            p[0] = 45000;
-            p[1] = 70000;
-        }
-
-        return p;
-    }
-
-    // ============================================================
-    // DIALOG - BUILD TOWER
-    // ============================================================
-
-    void showBuildDialog(final int idx) {
-        try {
-            Activity act;
-            act = (Activity) ctx;
-
-            act.runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    AlertDialog.Builder bd;
-                    bd = new AlertDialog.Builder(ctx);
-
-                    bd.setTitle("ADD TOWER");
-                    bd.setMessage("Pilih tower. Slot " + (idx + 1));
-
-                    bd.setPositiveButton("Machine Gun - 100", new DialogInterface.OnClickListener() {
-                        @Override
-                        public void onClick(DialogInterface d, int w) {
-                            if (gold < 100) {
-                                Toast.makeText(ctx, "Gold kurang!", Toast.LENGTH_SHORT).show();
-                                return;
-                            }
-
-                            gold = gold - 100;
-
-                            Tower tw;
-                            tw = new Tower();
-                            tw.type = 0;
-                            tw.damage = 30;
-                            tw.range = 15000;
-                            tw.fireRate = 1.0f;
-                            tw.level = 1;
-                            tw.lastShot = 0;
-
-                            towers[idx] = tw;
-                            saveProgress();
-                            invalidate();
-                        }
-                    });
-
-                    bd.setNeutralButton("Laser - 150", new DialogInterface.OnClickListener() {
-                        @Override
-                        public void onClick(DialogInterface d, int w) {
-                            if (gold < 150) {
-                                Toast.makeText(ctx, "Gold kurang!", Toast.LENGTH_SHORT).show();
-                                return;
-                            }
-
-                            gold = gold - 150;
-
-                            Tower tw;
-                            tw = new Tower();
-                            tw.type = 1;
-                            tw.damage = 25;
-                            tw.range = 18000;
-                            tw.fireRate = 1.0f;
-                            tw.level = 1;
-                            tw.lastShot = 0;
-
-                            towers[idx] = tw;
-                            saveProgress();
-                            invalidate();
-                        }
-                    });
-
-                    bd.setNegativeButton("Missile - 200", new DialogInterface.OnClickListener() {
-                        @Override
-                        public void onClick(DialogInterface d, int w) {
-                            if (gold < 200) {
-                                Toast.makeText(ctx, "Gold kurang!", Toast.LENGTH_SHORT).show();
-                                return;
-                            }
-
-                            gold = gold - 200;
-
-                            Tower tw;
-                            tw = new Tower();
-                            tw.type = 2;
-                            tw.damage = 60;
-                            tw.range = 22000;
-                            tw.fireRate = 0.5f;
-                            tw.level = 1;
-                            tw.lastShot = 0;
-
-                            towers[idx] = tw;
-                            saveProgress();
-                            invalidate();
-                        }
-                    });
-
-                    bd.show();
-                }
-            });
-        } catch (Exception e) {
-        }
-    }
-
-    void showTowerDialog(final int idx) {
-        try {
-            Activity act;
-            act = (Activity) ctx;
-
-            act.runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    Tower tw;
-                    tw = towers[idx];
-
-                    if (tw == null) {
-                        return;
-                    }
-
-                    AlertDialog.Builder bd;
-                    bd = new AlertDialog.Builder(ctx);
-
-                    bd.setTitle("TOWER " + (idx + 1) + " - LV " + tw.level);
-                    bd.setMessage("Damage: " + (int) tw.damage + "\nRange: " + (int) tw.range);
-
-                    bd.setPositiveButton("Upgrade - 80", new DialogInterface.OnClickListener() {
-                        @Override
-                        public void onClick(DialogInterface d, int w) {
-                            Tower t2;
-                            t2 = towers[idx];
-
-                            if (t2 == null) {
-                                return;
-                            }
-
-                            if (gold < 80) {
-                                Toast.makeText(ctx, "Gold kurang!", Toast.LENGTH_SHORT).show();
-                                return;
-                            }
-
-                            gold = gold - 80;
-                            t2.level = t2.level + 1;
-                            t2.damage = t2.damage + 15;
-                            t2.range = t2.range + 1000;
-
-                            saveProgress();
-                            invalidate();
-                        }
-                    });
-
-                    bd.setNegativeButton("Jual", new DialogInterface.OnClickListener() {
-                        @Override
-                        public void onClick(DialogInterface d, int w) {
-                            towers[idx] = null;
-                            gold = gold + 50;
-                            saveProgress();
-                            invalidate();
-                        }
-                    });
-
-                    bd.setNeutralButton("Tutup", null);
-                    bd.show();
-                }
-            });
-        } catch (Exception e) {
-        }
-    }
-
-    void showQuitDialog() {
-        try {
-            Activity act;
-            act = (Activity) ctx;
-
-            act.runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    AlertDialog.Builder bd;
-                    bd = new AlertDialog.Builder(ctx);
-                    bd.setTitle("Keluar?");
-                    bd.setMessage("Yakin mau keluar game?");
-                    bd.setPositiveButton("Ya", new DialogInterface.OnClickListener() {
-                        @Override
-                        public void onClick(DialogInterface d, int w) {
-                            saveProgress();
-                            ((Activity) ctx).finish();
-                        }
-                    });
-                    bd.setNegativeButton("Batal", null);
-                    bd.show();
-                }
-            });
-        } catch (Exception e) {
-        }
-    }
-
-    void showSettingDialog() {
-        try {
-            Activity act;
-            act = (Activity) ctx;
-
-            act.runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    AlertDialog.Builder bd;
-                    bd = new AlertDialog.Builder(ctx);
-                    bd.setTitle("Setting");
-                    bd.setMessage("Speed game: " + S.gameSpeed);
-                    bd.setPositiveButton("Speed 1x", new DialogInterface.OnClickListener() {
-                        @Override
-                        public void onClick(DialogInterface d, int w) {
-                            S.gameSpeed = 1.0f;
-                        }
-                    });
-                    bd.setNeutralButton("Speed 2x", new DialogInterface.OnClickListener() {
-                        @Override
-                        public void onClick(DialogInterface d, int w) {
-                            S.gameSpeed = 2.0f;
-                        }
-                    });
-                    bd.setNegativeButton("Tutup", null);
-                    bd.show();
-                }
-            });
-        } catch (Exception e) {
-        }
-    }
-
-    void showRestartDialog() {
-        try {
-            Activity act;
-            act = (Activity) ctx;
-
-            act.runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    AlertDialog.Builder bd;
-                    bd = new AlertDialog.Builder(ctx);
-                    bd.setTitle("Restart?");
-                    bd.setMessage("Ulang dari awal?");
-                    bd.setPositiveButton("Ya", new DialogInterface.OnClickListener() {
-                        @Override
-                        public void onClick(DialogInterface d, int w) {
-                            resetGame();
-                        }
-                    });
-                    bd.setNegativeButton("Batal", null);
-                    bd.show();
-                }
-            });
-        } catch (Exception e) {
-        }
-    }
-
-    void showGameOver() {
-        try {
-            Activity act;
-            act = (Activity) ctx;
-
-            act.runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    AlertDialog.Builder bd;
-                    bd = new AlertDialog.Builder(ctx);
-                    bd.setTitle("GAME OVER");
-                    bd.setMessage("Kills: " + kills);
-                    bd.setPositiveButton("Restart", new DialogInterface.OnClickListener() {
-                        @Override
-                        public void onClick(DialogInterface d, int w) {
-                            resetGame();
-                        }
-                    });
-                    bd.setNegativeButton("Keluar", new DialogInterface.OnClickListener() {
-                        @Override
-                        public void onClick(DialogInterface d, int w) {
-                            ((Activity) ctx).finish();
-                        }
-                    });
-                    bd.show();
-                }
-            });
-        } catch (Exception e) {
-        }
-    }
-        // ============================================================
-    // SOUND FX
-    // ============================================================
-
-    static class SoundFX {
-        AudioTrack at;
-        int sr = 8000;
-        boolean ok = false;
-
-        SoundFX() {
-            try {
-                int buf;
-                buf = AudioTrack.getMinBufferSize(sr, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
-
-                at = new AudioTrack(AudioManager.STREAM_MUSIC, sr, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT, buf, AudioTrack.MODE_STREAM);
-                at.play();
-                ok = true;
-            } catch (Exception e) {
-                ok = false;
-            }
-        }
-
-        void playTone(float freq, int durMs, int vol) {
-            if (!ok) {
-                return;
-            }
-
-            try {
-                int n;
-                n = (int) (sr * durMs / 1000f);
-
-                short[] buf;
-                buf = new short[n];
-
-                for (int i = 0; i < n; i++) {
-                    double t;
-                    t = (double) i / sr;
-
-                    double env;
-                    env = 1.0 - (double) i / n;
-
-                    buf[i] = (short) (Math.sin(2 * Math.PI * freq * t) * vol * env);
-                }
-
-                at.write(buf, 0, n);
-            } catch (Exception e) {
-            }
-        }
-
-        void playShoot() {
-            playTone(900, 60, 3000);
-        }
-
-        void playCoin() {
-            playTone(1200, 80, 2500);
-        }
-
-        void playKaboom() {
-            if (!ok) {
-                return;
-            }
-
-            try {
-                int n;
-                n = (int) (sr * 0.4f);
-
-                short[] buf;
-                buf = new short[n];
-
-                for (int i = 0; i < n; i++) {
-                    double env;
-                    env = 1.0 - (double) i / n;
-
-                    buf[i] = (short) ((Math.random() * 2 - 1) * 12000 * env);
-                }
-
-                at.write(buf, 0, n);
-            } catch (Exception e) {
-            }
-        }
-
-        void playMissile() {
-            playTone(200, 300, 2500);
-        }
-    }
-
-    SoundFX sfx = new SoundFX();
-
-    // ============================================================
-    // HIT TEST
-    // ============================================================
-
-    boolean hit(RectF r, float x, float y) {
-        if (r == null) {
-            return false;
-        }
-
-        return r.contains(x, y);
-    }
-
-    // ============================================================
-    // TOUCH
-    // ============================================================
-
-    @Override
-    public boolean onTouchEvent(MotionEvent e) {
-
-        // KUNCI MATI - PAS SPLASH, TAP OPO AE DITOLAK
-        // Iki nang baris paling atas, ben ora iso kelewat
-        if (!splashDone) {
-            if (System.currentTimeMillis() - splashStart > 7000) {
-                splashDone = true;
-                gameplayStartTime = System.currentTimeMillis() + 2000;
-                invalidate();
-            }
-
-            return true;
-        }
-
-        lastInteract = System.currentTimeMillis();
-
-        // Pinch zoom 2 jari
-        if (e.getPointerCount() == 2 && e.getActionMasked() == MotionEvent.ACTION_MOVE) {
-            float dx;
-            dx = e.getX(0) - e.getX(1);
-
-            float dy;
-            dy = e.getY(0) - e.getY(1);
-
-            float d;
-            d = (float) Math.sqrt(dx * dx + dy * dy);
-
-            if (lastDist > 0 && d > 0) {
-                float scale;
-                scale = d / lastDist;
-
-                float nx;
-                nx = getWidth() / 2 + (lastX - getWidth() / 2) * scale;
-
-                float ny;
-                ny = getHeight() / 2 + (lastY - getHeight() / 2) * scale;
-
-                zoom = Math.max(0.6f, Math.min(2.5f, zoom * scale));
-                offX = offX + (lastX - nx) * 0.5f;
-                offY = offY + (lastY - ny) * 0.5f;
-            }
-
-            lastDist = d;
-            lastX = (e.getX(0) + e.getX(1)) / 2;
-            lastY = (e.getY(0) + e.getY(1)) / 2;
-            isZooming = true;
-
-            invalidate();
-            return true;
-        }
-
-        if (e.getAction() == MotionEvent.ACTION_DOWN) {
-            pressDownTime = System.currentTimeMillis();
-
-            if (e.getPointerCount() == 2) {
-                lastDist = (float) Math.sqrt(Math.pow(e.getX(0) - e.getX(1), 2) + Math.pow(e.getY(0) - e.getY(1), 2));
-                lastX = (e.getX(0) + e.getX(1)) / 2;
-                lastY = (e.getY(0) + e.getY(1)) / 2;
-            }
-
-            return true;
-        }
-
-        if (e.getAction() == MotionEvent.ACTION_UP && !isZooming) {
-            long now;
-            now = System.currentTimeMillis();
-
-            long pressDur;
-            pressDur = now - pressDownTime;
-
-            // REV BARU - TAP PLACEHOLDER KOSONG = ADD TOWER
-            // Kapanpun, didahulukan, walau tombol ilang, walau durung Go Play
-            // TAPI wis diblokir neng atas nek isih splash
-            {
-                float scX0;
-                scX0 = (e.getX() - getWidth() / 2 - offX) / zoom + getWidth() / 2;
-
-                float scY0;
-                scY0 = (e.getY() - getHeight() / 2 - offY) / zoom + getHeight() / 2;
-
-                float wx0;
-                wx0 = scX0 / getWidth() * WORLD_W;
-
-                float wy0;
-                wy0 = scY0 / getHeight() * WORLD_H;
-
-                for (int i = 0; i < 20; i++) {
-                    float ddx;
-                    ddx = wx0 - slots[i][0];
-
-                    float ddy;
-                    ddy = wy0 - slots[i][1];
-
-                    if (Math.sqrt(ddx * ddx + ddy * ddy) < 5000) {
-                        if (towers[i] == null) {
-                            showBuildDialog(i);
-                            return true;
-                        }
-
-                        break;
-                    }
-                }
-            }
-
-            if (!buttonsVisible) {
-                if (hit(btnGoPlay, e.getX(), e.getY())) {
-                    waitingForGoPlay = false;
-                    gameplayStartTime = System.currentTimeMillis();
-                    buttonsVisible = true;
-                    lastInteract = System.currentTimeMillis();
-                    invalidate();
-                    return true;
-                }
-
-                if (hit(btnStats, e.getX(), e.getY())) {
-                    statsVisible = !statsVisible;
-                    invalidate();
-                    return true;
-                }
-
-                if (pressDur >= 360) {
-                    buttonsVisible = true;
-                    lastInteract = System.currentTimeMillis();
-                    invalidate();
-                }
-
-                return true;
-            }
-
-            if (hit(btnQuit, e.getX(), e.getY())) {
-                showQuitDialog();
-                return true;
-            }
-
-            if (hit(btnPause, e.getX(), e.getY())) {
-                paused = !paused;
-                invalidate();
-                return true;
-            }
-
-            if (hit(btnSetting, e.getX(), e.getY())) {
-                showSettingDialog();
-                return true;
-            }
-
-            if (hit(btnRestart, e.getX(), e.getY())) {
-                showRestartDialog();
-                return true;
-            }
-
-            if (hit(btnStats, e.getX(), e.getY())) {
-                statsVisible = !statsVisible;
-                invalidate();
-                return true;
-            }
-
-            if (waitingForGoPlay) {
-                if (hit(btnGoPlay, e.getX(), e.getY())) {
-                    waitingForGoPlay = false;
-                    gameplayStartTime = System.currentTimeMillis();
-                    buttonsVisible = true;
-                    lastInteract = System.currentTimeMillis();
-                    invalidate();
-                }
-
-                return true;
-            }
-
-            float scX;
-            scX = (e.getX() - getWidth() / 2 - offX) / zoom + getWidth() / 2;
-
-            float scY;
-            scY = (e.getY() - getHeight() / 2 - offY) / zoom + getHeight() / 2;
-
-            float wx;
-            wx = scX / getWidth() * WORLD_W;
-
-            float wy;
-            wy = scY / getHeight() * WORLD_H;
-
-            for (int i = 0; i < 20; i++) {
-                float ddx;
-                ddx = wx - slots[i][0];
-
-                float ddy;
-                ddy = wy - slots[i][1];
-
-                if (Math.sqrt(ddx * ddx + ddy * ddy) < 5000) {
-                    if (towers[i] == null) {
-                        showBuildDialog(i);
-                    } else {
-                        showTowerDialog(i);
-                    }
-
-                    return true;
-                }
-            }
-
-            return true;
-        }
-
-        if (e.getAction() == MotionEvent.ACTION_UP) {
-            isZooming = false;
-            lastDist = 0;
-        }
-
-        return true;
-    }
-
-    // ============================================================
-    // SPAWN WAVE
-    // ============================================================
-
-    void spawnWave() {
-        spawnedInWave = 0;
-        cleverSpawnedInWave = 0;
-
-        rollCleverTarget();
-        rollSohidTarget();
-
-        sohidSpawnTimer = 0;
-        spawnTimer = 0;
-    }
-
-    // ============================================================
-    // UPDATE
-    // ============================================================
-
-    void update(float dt, float speedMultiplier) {
-        long now;
-        now = System.currentTimeMillis();
-
-        if (System.currentTimeMillis() - lastSave > 10000) {
-            lastSave = System.currentTimeMillis();
-            saveProgress();
-        }
-
-        // SPLASH DIDHISIKNO - ora boleh ketahan waitingForGoPlay
-        if (!splashDone) {
-            if (now - splashStart > 7000) {
-                splashDone = true;
-                gameplayStartTime = now + 2000;
-            }
-
-            return;
-        }
-
-        if (waitingForGoPlay) {
-            return;
-        }
-
-        if (paused) {
-            return;
-        }
-
-        if (gameOver || victory) {
-            return;
-        }
-
-        if (now < gameplayStartTime) {
-            return;
-        }
-
-        if (now - lastInteract > 4500) {
-            buttonsVisible = false;
-        } else {
-            buttonsVisible = true;
-        }
-
-        // Spawn musuh biasa
-        if (spawnedInWave < S.enemyPerWave) {
-            spawnTimer = spawnTimer + dt;
-
-            if (spawnTimer > 1.0f) {
-                spawnTimer = 0;
-
-                Enemy en;
-                en = new Enemy();
-
-                en.dist = -1000 - spawnedInWave * 2000;
-
-                if (cleverSpawnedInWave < cleverTargetInWave) {
-                    en.speedMult = 1.0f;
-                    cleverSpawnedInWave++;
-                } else {
-                    en.speedMult = 1.0f;
-                }
-
-                en.speedFactor = 0.95f + rnd.nextFloat() * 0.2f;
-                en.targetLane = (rnd.nextFloat() - 0.5f) * 4000;
-                en.curvePhase = rnd.nextFloat() * 6.28f;
-                en.maxHp = S.basicHp();
-                en.hp = en.maxHp;
-                en.phase = rnd.nextFloat() * 6.28f;
-                en.wobbleAmp = 800 + rnd.nextFloat() * 1200;
-                en.hasBomb = false;
-
-                if (rnd.nextFloat() < 0.25f) {
-                    en.isDrone = true;
-                    en.droneState = 0;
-                    en.droneTimer = System.currentTimeMillis() + 1500 + rnd.nextInt(3000);
-                    en.sideLane = (rnd.nextBoolean() ? 1 : -1) * (6000 + rnd.nextFloat() * 4000);
-                    en.smoothLane = en.sideLane * 0.3f;
-                    en.maxHp = S.basicHp() * 0.7f;
-                    en.hp = en.maxHp;
-                }
-
-                enemies.add(en);
-                spawnedInWave++;
-            }
-        }
-
-        // Spawn Sohid
-        if (sohidSpawnedInWave < sohidTargetInWave) {
-            sohidSpawnTimer = sohidSpawnTimer + dt;
-
-            if (sohidSpawnTimer > 1.8f) {
-                sohidSpawnTimer = 0;
-                enemies.add(makeSohid());
-                sohidSpawnedInWave++;
-            }
-        }
-
-        // Gerak musuh
-        for (int i = enemies.size() - 1; i >= 0; i--) {
-            Enemy en;
-            en = enemies.get(i);
-
-            if (en.dead) {
-                if (en.isSohid) {
-                    makeBoom(en.sx, en.sy);
-                } else {
-                    float[] pp;
-                    pp = posEnemy(en);
-                    makeBoom(pp[0], pp[1]);
-                }
-
-                enemies.remove(i);
-                continue;
-            }
-
-            if (en.isSohid) {
-                en.sx = en.sx + (float) Math.cos(en.angle) * S.enemyWalkingSpeed * 0.36f * S.gameSpeed * en.speedFactor * dt * speedMultiplier;
-                en.sy = en.sy + (float) Math.sin(en.angle) * S.enemyWalkingSpeed * 0.36f * S.gameSpeed * en.speedFactor * dt * speedMultiplier;
-                en.distToNextTurn = en.distToNextTurn - S.enemyWalkingSpeed * 0.36f * S.gameSpeed * en.speedFactor * dt * speedMultiplier;
-
-                if (en.distToNextTurn <= 0 && en.turnsLeft > 0) {
-                    en.turnsLeft--;
-                    en.distToNextTurn = 9000 + rnd.nextFloat() * 9000;
-
-                    float curDeg;
-                    curDeg = (float) Math.toDegrees(en.angle);
-
-                    if (en.sx < WORLD_W * 0.3f) {
-                        curDeg = curDeg + 30 + rnd.nextFloat() * 40;
-                    } else if (en.sx > WORLD_W * 0.7f) {
-                        curDeg = curDeg - 30 - rnd.nextFloat() * 40;
-                    } else {
-                        curDeg = curDeg + (rnd.nextBoolean() ? 1 : -1) * (20 + rnd.nextFloat() * 30);
-                    }
-
-                    en.angle = (float) Math.toRadians(curDeg);
-                }
-
-                if (en.sx > WORLD_W + 5000 || en.sy < -5000 || en.sy > WORLD_H + 5000 || en.sx < -5000) {
-                    en.dead = true;
-                    escaped++;
-                    lives--;
-                }
-
-                if (en.isWaiting) {
-                    if (System.currentTimeMillis() > en.waitTimer) {
-                        en.isWaiting = false;
-                    }
-
-                    continue;
-                }
-
-                continue;
-            }
-
-            en.dist = en.dist + S.enemyWalkingSpeed * 0.36f * S.gameSpeed * en.speedFactor * en.speedMult * dt * speedMultiplier;
-
-            if (en.isDrone) {
-                if (en.droneState == 0) {
-                    en.smoothLane = en.smoothLane + (en.targetLane - en.smoothLane) * 0.03f;
-
-                    if (System.currentTimeMillis() > en.droneTimer) {
-                        en.droneState = 1;
-                        en.droneTimer = System.currentTimeMillis() + 800 + rnd.nextInt(1500);
-                        en.hasBomb = true;
-                    }
-                } else if (en.droneState == 1) {
-                    float[] pp;
-                    pp = posEnemy(en);
-
-                    int targetTower;
-                    targetTower = -1;
-
-                    float bestD;
-                    bestD = 99999999f;
-
-                    for (int ti = 0; ti < 20; ti++) {
-                        if (towers[ti] == null) {
-                            continue;
-                        }
-
-                        float dx;
-                        dx = slots[ti][0] - pp[0];
-
-                        float dy;
-                        dy = slots[ti][1] - pp[1];
-
-                        float d;
-                        d = dx * dx + dy * dy;
-
-                        if (d < bestD) {
-                            bestD = d;
-                            targetTower = ti;
-                        }
-                    }
-
-                    if (targetTower != -1 && bestD < 12000 * 12000) {
-                        CBomb cb;
-                        cb = new CBomb();
-
-                        cb.x = pp[0];
-                        cb.y = pp[1];
-                        cb.towerIdx = targetTower;
-                        cb.tx = slots[targetTower][0];
-                        cb.ty = slots[targetTower][1];
-                        cb.speed = 8000;
-                        cb.dmg = S.enemyBulletDamage() * 2;
-
-                        cBombs.add(cb);
-
-                        en.hasBomb = false;
-                        en.droneState = 2;
-                        en.droneTimer = System.currentTimeMillis() + 2000 + rnd.nextInt(3000);
-                    } else {
-                        en.droneState = 0;
-                        en.droneTimer = System.currentTimeMillis() + 1500 + rnd.nextInt(2500);
-                    }
-                } else if (en.droneState == 2) {
-                    if (System.currentTimeMillis() > en.droneTimer) {
-                        en.droneState = 0;
-                        en.droneTimer = System.currentTimeMillis() + 1500 + rnd.nextInt(3000);
-                        en.targetLane = (rnd.nextFloat() - 0.5f) * 4000;
-                    }
-                }
-            }
-
-            if (en.dist > pathTotalLength() + 2000) {
-                en.dead = true;
-                escaped++;
-                lives--;
-
-                if (lives <= 0) {
-                    gameOver = true;
-                    showGameOver();
-                }
-            }
-        }
-
-        // Tower nembak
-        for (int ti = 0; ti < 20; ti++) {
-            Tower tw;
-            tw = towers[ti];
-
-            if (tw == null) {
-                continue;
-            }
-
-            if (now - tw.lastShot < 1000 / (tw.fireRate * S.towerFiringRate)) {
-                continue;
-            }
-
-            Enemy best;
-            best = null;
-
-            float bestD;
-            bestD = 99999999f;
-
-            for (Enemy en : enemies) {
-                if (en.dead) {
-                    continue;
-                }
-
-                float[] pp;
-                pp = posEnemy(en);
-
-                float dx;
-                dx = pp[0] - slots[ti][0];
-
-                float dy;
-                dy = slots[ti][1] - slots[ti][1];
-                dy = pp[1] - slots[ti][1];
-
-                float d;
-                d = dx * dx + dy * dy;
-
-                if (d < bestD && d < tw.range * tw.range) {
-                    bestD = d;
-                    best = en;
-                }
-            }
-
-            if (best == null) {
-                continue;
-            }
-
-            tw.lastShot = now;
-
-            float[] tp;
-            tp = posEnemy(best);
-
-            if (tw.type == 0) {
-                for (int k = 0; k < 3; k++) {
-                    Bullet b;
-                    b = new Bullet();
-
-                    b.x = slots[ti][0];
-                    b.y = slots[ti][1];
-
-                    float ang;
-                    ang = (float) Math.atan2(tp[1] - slots[ti][1], tp[0] - slots[ti][0]) + (k - 1) * 0.12f;
-
-                    b.vx = (float) Math.cos(ang) * 12000;
-                    b.vy = (float) Math.sin(ang) * 12000;
-                    b.life = S.mgBulletLife();
-                    b.type = 0;
-                    b.target = best;
-                    b.dmg = tw.damage;
-                    b.age = 0;
-                    b.angle = ang;
-
-                    bullets.add(b);
-                }
-
-                sfx.playShoot();
-            } else if (tw.type == 1) {
-                Beam bm;
-                bm = new Beam();
-
-                bm.x1 = slots[ti][0];
-                bm.y1 = slots[ti][1];
-                bm.x2 = tp[0];
-                bm.y2 = tp[1];
-                bm.born = now;
-                bm.target = best;
-                bm.dmgPerTick = tw.damage;
-                bm.nextTick = now;
-                bm.endTime = now + (long) (S.laserZapLife() * 1000);
-                bm.towerIdx = ti;
-
-                beams.add(bm);
-                sfx.playShoot();
-            } else {
-                for (int k = 0; k < 2; k++) {
-                    Bullet b;
-                    b = new Bullet();
-
-                    b.x = slots[ti][0];
-                    b.y = slots[ti][1];
-                    b.vx = 0;
-                    b.vy = 0;
-                    b.life = S.missileEndurance;
-                    b.type = 2;
-                    b.target = best;
-                    b.dmg = tw.damage;
-                    b.age = 0;
-                    b.delay = k * 0.15f;
-                    b.loiterIdx = k % 3;
-                    b.angle = (float) Math.atan2(tp[1] - slots[ti][1], tp[0] - slots[ti][0]);
-
-                    bullets.add(b);
-                }
-
-                sfx.playMissile();
-            }
-        }
-
-        // Gerak bullet
-        for (int i = bullets.size() - 1; i >= 0; i--) {
-            Bullet b;
-            b = bullets.get(i);
-
-            b.age = b.age + dt * speedMultiplier;
-
-            if (b.delay > 0) {
-                b.delay = b.delay - dt * speedMultiplier;
-                continue;
-            }
-
-            if (b.age > b.life) {
-                bullets.remove(i);
-                continue;
-            }
-
-            if (b.type == 0) {
-                b.x = b.x + b.vx * dt * speedMultiplier;
-                b.y = b.y + b.vy * dt * speedMultiplier;
-
-                for (Enemy en : enemies) {
-                    if (en.dead) {
-                        continue;
-                    }
-
-                    float[] pp;
-                    pp = posEnemy(en);
-
-                    float dx;
-                    dx = pp[0] - b.x;
-
-                    float dy;
-                    dy = pp[1] - b.y;
-
-                    if (dx * dx + dy * dy < 1800 * 1800) {
-                        damageEnemy(en, b.dmg);
-                        bullets.remove(i);
-                        break;
-                    }
-                }
-            } else if (b.type == 2) {
-                if (b.target == null || b.target.dead) {
-                    b.target = findNewTargetForMissile(b);
-
-                    if (b.target == null) {
-                        float[] lp;
-                        lp = loiterPoint(b.loiterIdx);
-
-                        float dx;
-                        dx = lp[0] - b.x;
-
-                        float dy;
-                        dy = lp[1] - b.y;
-
-                        float d;
-                        d = (float) Math.sqrt(dx * dx + dy * dy);
-
-                        if (d < 1500) {
-                            float ang2;
-                            ang2 = (float) Math.atan2(dy, dx) + 0.05f;
-
-                            b.vx = (float) Math.cos(ang2) * S.missileMaxSpeed * 60;
-                            b.vy = (float) Math.sin(ang2) * S.missileMaxSpeed * 60;
-                        } else {
-                            b.vx = dx / d * S.missileMaxSpeed * 60;
-                            b.vy = dy / d * S.missileMaxSpeed * 60;
-                        }
-
-                        b.x = b.x + b.vx * dt * speedMultiplier;
-                        b.y = b.y + b.vy * dt * speedMultiplier;
-
-                        continue;
-                    }
-                }
-
-                float[] tp2;
-                tp2 = posEnemy(b.target);
-
-                float dx2;
-                dx2 = tp2[0] - b.x;
-
-                float dy2;
-                dy2 = tp2[1] - b.y;
-
-                float d2;
-                d2 = (float) Math.sqrt(dx2 * dx2 + dy2 * dy2);
-
-                if (d2 < 2000) {
-                    damageEnemy(b.target, b.dmg);
-                    makeBoom(b.x, b.y);
-                    bullets.remove(i);
-                    continue;
-                }
-
-                float desired;
-                desired = (float) Math.atan2(dy2, dx2);
-
-                float diff;
-                diff = desired - b.angle;
-
-                while (diff > Math.PI) {
-                    diff = diff - 2 * (float) Math.PI;
-                }
-
-                while (diff < -Math.PI) {
-                    diff = diff + 2 * (float) Math.PI;
-                }
-
-                float turn;
-                turn = 2.5f * dt * speedMultiplier;
-
-                if (diff > turn) {
-                    diff = turn;
-                }
-
-                if (diff < -turn) {
-                    diff = -turn;
-                }
-
-                b.angle = b.angle + diff;
-
-                float spd;
-                spd = S.missileMaxSpeed * 60 * Math.min(1f, b.age * 2f + 0.2f);
-
-                b.vx = (float) Math.cos(b.angle) * spd;
-                b.vy = (float) Math.sin(b.angle) * spd;
-
-                b.x = b.x + b.vx * dt * speedMultiplier;
-                b.y = b.y + b.vy * dt * speedMultiplier;
-            }
-        }
-                // ============================================================
-        // BEAMS - LASER
-        // ============================================================
-
-        for (int i = beams.size() - 1; i >= 0; i--) {
-            Beam bm;
-            bm = beams.get(i);
-
-            if (now > bm.endTime) {
-                beams.remove(i);
-                continue;
-            }
-
-            if (bm.target == null) {
-                continue;
-            }
-
-            if (bm.target.dead) {
-                continue;
-            }
-
-            if (now >= bm.nextTick) {
-                bm.nextTick = now + 100;
-
-                damageEnemy(bm.target, bm.dmgPerTick * 0.1f);
-
-                float[] tp;
-                tp = posEnemy(bm.target);
-
-                bm.x2 = tp[0];
-                bm.y2 = tp[1];
-            }
-        }
-
-        // ============================================================
-        // BOOMS
-        // ============================================================
-
-        for (int i = booms.size() - 1; i >= 0; i--) {
-            Boom b;
-            b = booms.get(i);
-
-            if (now - b.born > 500) {
-                booms.remove(i);
-            }
-        }
-
-        // ============================================================
-        // CBOMBS - BOM DRONE
-        // ============================================================
-
-        for (int i = cBombs.size() - 1; i >= 0; i--) {
-            CBomb cb;
-            cb = cBombs.get(i);
-
-            float dx;
-            dx = cb.tx - cb.x;
-
-            float dy;
-            dy = cb.ty - cb.y;
-
-            float d;
-            d = (float) Math.sqrt(dx * dx + dy * dy);
-
-            if (d < 500) {
-                Tower tw;
-                tw = towers[cb.towerIdx];
-
-                if (tw != null) {
-                    tw.level = tw.level - 1;
-
-                    if (tw.level <= 0) {
-                        towers[cb.towerIdx] = null;
-                    }
-                }
-
-                makeBoom(cb.x, cb.y);
-                cBombs.remove(i);
-                continue;
-            }
-
-            cb.x = cb.x + dx / d * cb.speed * dt * speedMultiplier;
-            cb.y = cb.y + dy / d * cb.speed * dt * speedMultiplier;
-        }
-
-        // ============================================================
-        // EBULLETS - PELURU MUSUH
-        // ============================================================
-
-        for (int i = ebullets.size() - 1; i >= 0; i--) {
-            EBullet eb;
-            eb = ebullets.get(i);
-
-            eb.age = eb.age + dt * speedMultiplier;
-
-            if (eb.age > eb.life) {
-                ebullets.remove(i);
-                continue;
-            }
-
-            eb.x = eb.x + eb.vx * dt * speedMultiplier;
-            eb.y = eb.y + eb.vy * dt * speedMultiplier;
-        }
-
-        // ============================================================
-        // WAVE BERIKUTNYA
-        // ============================================================
-
-        boolean allDead;
-        allDead = true;
-
-        for (Enemy en : enemies) {
-            if (!en.dead) {
-                allDead = false;
-                break;
-            }
-        }
-
-        if (spawnedInWave >= S.enemyPerWave) {
-            if (sohidSpawnedInWave >= sohidTargetInWave) {
-                if (allDead) {
-                    wave = wave + 1;
-
-                    gold = gold + 100 + wave * 20;
-
-                    spawnWave();
-                    saveProgress();
-                }
-            }
-        }
-
-        if (lives <= 0) {
-            if (!gameOver) {
-                gameOver = true;
-                showGameOver();
-            }
-        }
-
-        if (wave > 20) {
-            if (!victory) {
-                victory = true;
-            }
-        }
-    }
-
-    // ============================================================
-    // ON DRAW
-    // ============================================================
-
-    @Override
-    protected void onDraw(Canvas c) {
-
-        // Pengaman splash - walau update() macet, splash tetep ilang 7 detik
-        if (!splashDone && System.currentTimeMillis() - splashStart > 7000) {
-            splashDone = true;
-            gameplayStartTime = System.currentTimeMillis() + 2000;
-        }
-
-        // Background
-        c.drawColor(Color.rgb(20, 40, 20));
-
-        if (!splashDone) {
-            drawSplash(c);
-            return;
-        }
-
-        c.save();
-        c.translate(getWidth() / 2 + offX, getHeight() / 2 + offY);
-        c.scale(zoom, zoom);
-        c.translate(-getWidth() / 2, -getHeight() / 2);
-
-        drawMap(c);
-        drawSlots(c);
-        drawTowers(c);
-        drawEnemies(c);
-        drawBullets(c);
-        drawBeams(c);
-        drawBooms(c);
-
-        c.restore();
-
-        drawHUD(c);
-        drawButtons(c);
-
-        if (waitingForGoPlay) {
-            drawGoPlay(c);
-        }
-
-        if (statsVisible) {
-            drawStats(c);
-        }
-
-        if (paused) {
-            drawPause(c);
-        }
-    }
-
-    void drawSplash(Canvas c) {
-        c.drawColor(Color.BLACK);
-
-        textPaint.setTextSize(90);
-        textPaint.setTextAlign(Paint.Align.CENTER);
-
-        c.drawText("GARUDA", getWidth() / 2, getHeight() / 2 - 40, textPaint);
-        c.drawText("TOWER DEFENSE", getWidth() / 2, getHeight() / 2 + 60, textPaint);
-
-        textPaint.setTextSize(42);
-        c.drawText("Loading...", getWidth() / 2, getHeight() / 2 + 150, textPaint);
-    }
-
-    void drawMap(Canvas c) {
-        paint.setColor(Color.rgb(40, 90, 40));
-        c.drawRect(0, 0, getWidth(), getHeight(), paint);
-
-        // Jalan
-        paint.setColor(Color.rgb(120, 100, 60));
-        paint.setStrokeWidth(120);
-        c.drawLine(0, 200, 400, 200, paint);
-        c.drawLine(400, 200, 400, 600, paint);
-        c.drawLine(400, 600, 800, 600, paint);
-    }
-
-    void drawSlots(Canvas c) {
-        for (int i = 0; i < 20; i++) {
-            float sx;
-            sx = slots[i][0] / WORLD_W * getWidth();
-
-            float sy;
-            sy = slots[i][1] / WORLD_H * getHeight();
-
-            Tower tw;
-            tw = towers[i];
-
-            if (tw == null) {
-                paint.setColor(Color.argb(80, 255, 255, 255));
-                paint.setStyle(Paint.Style.STROKE);
-                paint.setStrokeWidth(4);
-                c.drawCircle(sx, sy, 60, paint);
-                paint.setStyle(Paint.Style.FILL);
-            }
-        }
-    }
-
-    void drawTowers(Canvas c) {
-        for (int i = 0; i < 20; i++) {
-            Tower tw;
-            tw = towers[i];
-
-            if (tw == null) {
-                continue;
-            }
-
-            float sx;
-            sx = slots[i][0] / WORLD_W * getWidth();
-
-            float sy;
-            sy = slots[i][1] / WORLD_H * getHeight();
-
-            if (tw.type == 0) {
-                paint.setColor(Color.BLUE);
-            }
-
-            if (tw.type == 1) {
-                paint.setColor(Color.CYAN);
-            }
-
-            if (tw.type == 2) {
-                paint.setColor(Color.RED);
-            }
-
-            c.drawCircle(sx, sy, 55, paint);
-
-            paint.setColor(Color.WHITE);
-            paint.setTextSize(28);
-            paint.setTextAlign(Paint.Align.CENTER);
-            c.drawText("Lv" + tw.level, sx, sy + 8, paint);
-        }
-    }
-
-    void drawEnemies(Canvas c) {
-        for (Enemy en : enemies) {
-            if (en.dead) {
-                continue;
-            }
-
-            float[] pp;
-            pp = posEnemy(en);
-
-            float sx;
-            sx = pp[0] / WORLD_W * getWidth();
-
-            float sy;
-            sy = pp[1] / WORLD_H * getHeight();
-
-            if (en.isSohid) {
-                paint.setColor(Color.MAGENTA);
-            } else if (en.isDrone) {
-                paint.setColor(Color.YELLOW);
-            } else {
-                paint.setColor(Color.rgb(200, 30, 30));
-            }
-
-            c.drawCircle(sx, sy, 40, paint);
-
-            // HP bar
-            paint.setColor(Color.GREEN);
-            c.drawRect(sx - 40, sy - 60, sx - 40 + 80 * (en.hp / en.maxHp), sy - 50, paint);
-        }
-    }
-
-    void drawBullets(Canvas c) {
-        paint.setColor(Color.YELLOW);
-
-        for (Bullet b : bullets) {
-            float sx;
-            sx = b.x / WORLD_W * getWidth();
-
-            float sy;
-            sy = b.y / WORLD_H * getHeight();
-
-            c.drawCircle(sx, sy, 12, paint);
-        }
-    }
-
-    void drawBeams(Canvas c) {
-        paint.setColor(Color.CYAN);
-        paint.setStrokeWidth(8);
-
-        for (Beam bm : beams) {
-            float x1;
-            x1 = bm.x1 / WORLD_W * getWidth();
-
-            float y1;
-            y1 = bm.y1 / WORLD_H * getHeight();
-
-            float x2;
-            x2 = bm.x2 / WORLD_W * getWidth();
-
-            float y2;
-            y2 = bm.y2 / WORLD_H * getHeight();
-
-            c.drawLine(x1, y1, x2, y2, paint);
-        }
-    }
-
-    void drawBooms(Canvas c) {
-        for (Boom b : booms) {
-            float sx;
-            sx = b.x / WORLD_W * getWidth();
-
-            float sy;
-            sy = b.y / WORLD_H * getHeight();
-
-            long age;
-            age = System.currentTimeMillis() - b.born;
-
-            float r;
-            r = age / 500f * 100;
-
-            paint.setColor(Color.argb(150, 255, 120, 0));
-            c.drawCircle(sx, sy, r, paint);
-        }
-    }
-
-    void drawHUD(Canvas c) {
-        textPaint.setTextSize(42);
-        textPaint.setTextAlign(Paint.Align.LEFT);
-        textPaint.setColor(Color.WHITE);
-
-        c.drawText("Gold: " + gold, 20, 60, textPaint);
-        c.drawText("Lives: " + lives, 20, 110, textPaint);
-        c.drawText("Wave: " + wave, 20, 160, textPaint);
-        c.drawText("Kills: " + kills, 20, 210, textPaint);
-    }
-
-    void drawButtons(Canvas c) {
-        if (!buttonsVisible) {
-            return;
-        }
-
-        float y;
-        y = getHeight() - 140;
-
-        float w;
-        w = 160;
-
-        float h;
-        h = 90;
-
-        btnQuit.set(20, y, 20 + w, y + h);
-        btnPause.set(200, y, 200 + w, y + h);
-        btnSetting.set(380, y, 380 + w, y + h);
-        btnRestart.set(560, y, 560 + w, y + h);
-        btnStats.set(740, y, 740 + w, y + h);
-
-        drawBtn(c, btnQuit, "Quit");
-        drawBtn(c, btnPause, paused ? "Play" : "Pause");
-        drawBtn(c, btnSetting, "Set");
-        drawBtn(c, btnRestart, "Restart");
-        drawBtn(c, btnStats, "Stats");
-    }
-
-    void drawBtn(Canvas c, RectF r, String label) {
-        paint.setColor(Color.rgb(60, 60, 60));
-        c.drawRoundRect(r, 16, 16, paint);
-
-        paint.setColor(Color.WHITE);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(3);
-        c.drawRoundRect(r, 16, 16, paint);
-        paint.setStyle(Paint.Style.FILL);
-
-        textPaint.setTextSize(34);
-        textPaint.setTextAlign(Paint.Align.CENTER);
-        c.drawText(label, r.centerX(), r.centerY() + 12, textPaint);
-    }
-
-    void drawGoPlay(Canvas c) {
-        float w;
-        w = 400;
-
-        float h;
-        h = 120;
-
-        btnGoPlay.set(getWidth() / 2 - w / 2, getHeight() / 2 + 200, getWidth() / 2 + w / 2, getHeight() / 2 + 200 + h);
-
-        drawBtn(c, btnGoPlay, "GO PLAY!");
-    }
-
-    void drawStats(Canvas c) {
-        paint.setColor(Color.argb(200, 0, 0, 0));
-        c.drawRect(100, 200, getWidth() - 100, 600, paint);
-
-        textPaint.setTextAlign(Paint.Align.LEFT);
-        textPaint.setTextSize(40);
-
-        c.drawText("Total Kills: " + totalKills, 150, 300, textPaint);
-        c.drawText("Escaped: " + escaped, 150, 360, textPaint);
-        c.drawText("Wave: " + wave, 150, 420, textPaint);
-    }
-
-    void drawPause(Canvas c) {
-        textPaint.setTextSize(90);
-        textPaint.setTextAlign(Paint.Align.CENTER);
-        c.drawText("PAUSED", getWidth() / 2, getHeight() / 2, textPaint);
+    void resetGameplay() {
+        pickNewMap();
+        gold = setInitialCoins; lives = 20; wave = 1;
+        kills = 0; escaped = 0; totalKills = 0; spawnedInWave = 0;
+        towers.clear(); enemies.clear(); bullets.clear();
+        beams.clear(); booms.clear(); missiles.clear();
+        waitingForGoPlay = true; paused = false; gameOver = false;
+        selectedTower = null; selectedBuyType = 0;
     }
     public void saveProgressPublic() {
-        try {
-            android.content.SharedPreferences prefs = ctx.getSharedPreferences("towdef_save", android.content.Context.MODE_PRIVATE);
-            prefs.edit()
-                .putInt("gold", gold)
-                .putInt("lives", lives)
-                .putInt("wave", wave)
-                .putInt("kills", kills)
-                .putInt("totalKills", totalKills)
-                .putInt("escaped", escaped)
-                .apply();
-        } catch (Exception e) {
-            e.printStackTrace();
+        saveSettings();
+        SharedPreferences p = ctx.getSharedPreferences("garuda_save", Context.MODE_PRIVATE);
+        p.edit().putFloat("gold", gold).putInt("wave", wave)
+            .putInt("kills", totalKills).putInt("lives", lives).apply();
+    }
+
+    // ===== CLASS TOWER =====
+    class Tower {
+        float x, y; int type; // 1=MG, 2=Laser, 3=Missile
+        int level = 0; // 0-3, max 3x upgrade
+        float hp, maxHp, range, damage, rof;
+        float cost; long lastShot = 0; float angle = 0;
+        Tower(float x, float y, int type) {
+            this.x = x; this.y = y; this.type = type;
+            applyStats();
+            hp = maxHp;
+        }
+        void applyStats() {
+            float multDmg = 1f, multRange = 1f, multRof = 1f;
+            if (level == 1) { multDmg = 1.27f; multRange = 1.27f; multRof = 1.27f; }
+            if (level == 2) { multDmg = 1.37f; multRange = 1.37f; multRof = 1.37f; }
+            if (level == 3) { multDmg = 1.45f; multRange = 1.45f; multRof = 1.45f; }
+            if (type == 1) { // MG
+                cost = setStandardCost * 0.25f;
+                range = setDetectionRange * 0.80f * multRange;
+                damage = setBulletDamage * 0.09f * multDmg;
+                maxHp = setTowerHP * 1.20f;
+                rof = setBaseROF * 1.27f * multRof;
+            } else if (type == 2) { // Laser
+                cost = setStandardCost * 0.75f;
+                range = setDetectionRange * 0.95f * multRange;
+                damage = setBulletDamage * 0.43f * multDmg;
+                maxHp = setTowerHP * 1.00f;
+                rof = setBaseROF * 0.83f * multRof;
+            } else { // Missile
+                cost = setStandardCost * 1.26f;
+                range = setDetectionRange * 0.75f * multRange;
+                damage = setBulletDamage * 0.83f * multDmg;
+                maxHp = setTowerHP * 1.00f;
+                rof = setBaseROF * 0.86f * multRof;
+            }
+        }
+        float upgradeCost() {
+            if (level >= 3) return 0;
+            float pct = (level == 0 || level == 1) ? 0.37f : 0.35f;
+            // cost upgrade = 37% / 37% / 35% dari harga saat ini
+            float base = cost;
+            if (level == 1) base = cost * 1.37f;
+            if (level == 2) base = cost * 1.37f * 1.37f;
+            return base * pct + base * 0.63f; // simplifikasi: harga naik sesuai spec
+        }
+        void doUpgrade() {
+            if (level >= 3) return;
+            level++; applyStats(); hp = maxHp;
         }
     }
-}
 
-        
+    // ===== CLASS DRONE / ENEMY =====
+    class Enemy {
+        float x, y, vx, vy, hp, maxHp, speed;
+        int type; // 1=Basic X, 2=Clever, 3=Sohid
+        float range, damage; long lastShot = 0;
+        float wobble = 0; int waitTicks = 0;
+        Enemy(int type, float y) {
+            this.type = type; this.y = y; this.x = -500;
+            if (type == 1) {
+                maxHp = setTowerHP * 0.32f;
+                speed = setDroneSpeed * (0.76f + rnd.nextFloat() * 0.54f);
+                range = setDetectionRange * 0.54f;
+                damage = setBulletDamage * 0.03f;
+            } else if (type == 2) {
+                maxHp = setTowerHP * 0.65f;
+                speed = setDroneSpeed * (0.86f + rnd.nextFloat() * 1.24f);
+                range = setDetectionRange * 0.66f;
+                damage = setBulletDamage * 0.50f; // rata-rata 23-77%
+            } else {
+                maxHp = setTowerHP * 0.52f;
+                speed = setDroneSpeed * (1.45f + rnd.nextFloat() * 1.65f);
+                range = 0;
+                damage = 0;
+            }
+            hp = maxHp;
+        }
+    }
+    class Bullet { float x, y, vx, vy, dmg, life, born; boolean fromEnemy; float size = 12; }
+    class Beam { float x1, y1, x2, y2; long born; float life; }
+    class Boom { float x, y; long born; }
+    class Missile { float x, y, vx, vy, dmg, life, born; Enemy target; float speed; }
+
+    // --- PART 2 END, lanjut PART 3 ---
+        // ===== LOOP UTAMA =====
+    Runnable loop = new Runnable() {
+        @Override public void run() {
+            if (!paused) { update(); }
+            invalidate();
+            handler.postDelayed(this, 16);
+        }
+    };
+    void update() {
+        // Splash 3.7 detik
+        long sAge = System.currentTimeMillis() - splashStart;
+        if (!splashDone) {
+            if (sAge > 3700) { splashDone = true; waitingForGoPlay = true; }
+            return;
+        }
+        if (waitingForGoPlay || gameOver) return;
+
+        float sp = setGameSpeed;
+        // Spawn wave: makin wave makin akeh
+        long now = System.currentTimeMillis();
+        int need = 3 + wave * 2;
+        if (spawnedInWave < need && now - lastSpawn > (long)(1500 / sp)) {
+            int t = 1;
+            int r = rnd.nextInt(100);
+            if (r < 50) t = 1; else if (r < 80) t = 2; else t = 3;
+            float y = 5000 + rnd.nextFloat() * 80000;
+            enemies.add(new Enemy(t, y));
+            spawnedInWave++; lastSpawn = now;
+        }
+        if (spawnedInWave >= need && enemies.isEmpty()) {
+            wave++; spawnedInWave = 0;
+            gold += 1500; // bonus wave
+            if (wave > 10) victory = true;
+        }
+
+        // --- Gerak drone ---
+        for (int i = enemies.size() - 1; i >= 0; i--) {
+            Enemy e = enemies.get(i);
+            float dx = 1, dy = 0;
+            if (e.type == 1) { // Basic: maju, kiri-kanan, hindari peluru
+                dy = (float)Math.sin(System.currentTimeMillis() / 500.0 + e.y) * 0.6f;
+                // hindari peluru terdekat
+                for (Bullet b : bullets) {
+                    if (!b.fromEnemy && Math.abs(b.x - e.x) < 3000 && Math.abs(b.y - e.y) < 3000) {
+                        dy += (b.y > e.y) ? -1.2f : 1.2f;
+                    }
+                }
+            } else if (e.type == 2) { // Clever: bisa mundur, nunggu, nyerang
+                if (e.waitTicks > 0) { e.waitTicks--; dx = 0; dy = 0; }
+                else {
+                    // cari tower terdekat
+                    Tower near = null; float best = 99999999;
+                    for (Tower tw : towers) {
+                        float d = dist(e.x, e.y, tw.x, tw.y);
+                        if (d < best) { best = d; near = tw; }
+                    }
+                    if (near != null && best < e.range) {
+                        // nembak bom, terus mundur dikit
+                        if (now - e.lastShot > (long)(1000 / (setBaseROF * 0.8f))) {
+                            e.lastShot = now;
+                            Bullet bb = new Bullet();
+                            bb.x = e.x; bb.y = e.y;
+                            bb.vx = (near.x - e.x) * 0.02f; bb.vy = (near.y - e.y) * 0.02f;
+                            bb.dmg = setBulletDamage * (0.23f + rnd.nextFloat() * 0.54f);
+                            bb.life = setMissileLife * 0.24f; bb.born = now / 1000f; bb.fromEnemy = true;
+                            bullets.add(bb);
+                            if (rnd.nextInt(100) < 30) e.waitTicks = 30;
+                        }
+                        dx = -0.3f; // mundur dikit
+                    }
+                    dy = (float)Math.sin(now / 700.0 + e.x) * 0.8f;
+                }
+            } else { // Sohid: patah-patah, cepet, erratic
+                e.wobble += 0.2f;
+                dy = (float)Math.sin(e.wobble * 3) * 2.5f;
+                if (rnd.nextInt(100) < 5) e.waitTicks = 10;
+                if (e.waitTicks > 0) { e.waitTicks--; dx = 0.2f; }
+            }
+            float v = e.speed * sp * 10f;
+            e.x += dx * v * 0.016f * 10f;
+            e.y += dy * v * 0.016f * 5f;
+            if (e.y < 0) e.y = 0; if (e.y > WORLD_H) e.y = WORLD_H;
+
+            // Lolos ke kanan = score musuh
+            if (e.x > WORLD_W) {
+                enemies.remove(i); escaped++; lives--;
+                if (lives <= 0) gameOver = true;
+            }
+            if (e.hp <= 0) {
+                enemies.remove(i); kills++; totalKills++;
+                gold += 250; booms.add(new Boom());
+                booms.get(booms.size() - 1).x = e.x;
+                booms.get(booms.size() - 1).y = e.y;
+                booms.get(booms.size() - 1).born = now;
+            }
+        }
+
+        // --- Tower nembak ---
+        for (Tower tw : towers) {
+            Enemy target = null; float best = 99999999;
+            for (Enemy e : enemies) {
+                float d = dist(tw.x, tw.y, e.x, e.y);
+                if (d < tw.range && d < best) { best = d; target = e; }
+            }
+            if (target == null) continue;
+            long interval = (long)(1000 / (tw.rof * sp));
+            if (now - tw.lastShot < interval) continue;
+            tw.lastShot = now;
+            tw.angle = (float)Math.atan2(target.y - tw.y, target.x - tw.x);
+
+            if (tw.type == 1) { // MG: 3 peluru sekaligus
+                for (int k = -1; k <= 1; k++) {
+                    Bullet b = new Bullet();
+                    b.x = tw.x; b.y = tw.y;
+                    float a = tw.angle + k * 0.12f;
+                    b.vx = (float)Math.cos(a) * 1200; b.vy = (float)Math.sin(a) * 1200;
+                    b.dmg = tw.damage; b.life = setMissileLife * 0.70f;
+                    b.born = now / 1000f; b.fromEnemy = false; b.size = 12;
+                    bullets.add(b);
+                }
+            } else if (tw.type == 2) { // Laser: zap lurus
+                Beam bm = new Beam();
+                bm.x1 = tw.x; bm.y1 = tw.y; bm.x2 = target.x; bm.y2 = target.y;
+                bm.born = now; bm.life = setMissileLife * 0.09f;
+                beams.add(bm);
+                target.hp -= tw.damage;
+            } else { // Missile: 2x whosh whosh
+                for (int k = 0; k < 2; k++) {
+                    Missile m = new Missile();
+                    m.x = tw.x; m.y = tw.y;
+                    m.target = target; m.dmg = tw.damage;
+                    m.life = setMissileLife; m.born = now / 1000f;
+                    m.speed = setMissileSpeed * (0.5f + rnd.nextFloat() * 0.9f) * 10f;
+                    m.vx = (float)Math.cos(tw.angle) * m.speed;
+                    m.vy = (float)Math.sin(tw.angle) * m.speed;
+                    missiles.add(m);
+                }
+            }
+        }
+
+        // --- Peluru tower / drone jalan ---
+        for (int i = bullets.size() - 1; i >= 0; i--) {
+            Bullet b = bullets.get(i);
+            float age = now / 1000f - b.born;
+            if (age > b.life) { bullets.remove(i); continue; }
+            b.x += b.vx * sp; b.y += b.vy * sp;
+            if (b.x < 0 || b.x > WORLD_W || b.y < 0 || b.y > WORLD_H) { bullets.remove(i); continue; }
+            if (!b.fromEnemy) {
+                for (Enemy e : enemies) {
+                    if (Math.abs(e.x - b.x) < 2500 && Math.abs(e.y - b.y) < 2500) {
+                        e.hp -= b.dmg; bullets.remove(i); break;
+                    }
+                }
+            } else {
+                for (Tower tw : towers) {
+                    if (Math.abs(tw.x - b.x) < 2500 && Math.abs(tw.y - b.y) < 2500) {
+                        tw.hp -= b.dmg; bullets.remove(i); break;
+                    }
+                }
+            }
+        }
+        // Tower mati
+        for (int i = towers.size() - 1; i >= 0; i--) {
+            if (towers.get(i).hp <= 0) towers.remove(i);
+        }
+
+        // --- Missile: bisa cari target baru, balik ke tengah nek metu map ---
+        for (int i = missiles.size() - 1; i >= 0; i--) {
+            Missile m = missiles.get(i);
+            float age = now / 1000f - m.born;
+            if (age > m.life) { // puff meledak di udara
+                Boom bo = new Boom(); bo.x = m.x; bo.y = m.y; bo.born = now; booms.add(bo);
+                missiles.remove(i); continue;
+            }
+            if (m.target == null || m.target.hp <= 0 || !enemies.contains(m.target)) {
+                // cari target baru
+                Enemy nt = null; float best = 99999999;
+                for (Enemy e : enemies) {
+                    float d = dist(m.x, m.y, e.x, e.y);
+                    if (d < best) { best = d; nt = e; }
+                }
+                m.target = nt;
+            }
+            float tx, ty;
+            if (m.target != null) { tx = m.target.x; ty = m.target.y; }
+            else { tx = WORLD_W / 2; ty = WORLD_H / 2; } // balik ke tengah
+            // belok halus
+            float want = (float)Math.atan2(ty - m.y, tx - m.x);
+            float cur = (float)Math.atan2(m.vy, m.vx);
+            float diff = want - cur;
+            while (diff > Math.PI) diff -= 2 * Math.PI;
+            while (diff < -Math.PI) diff += 2 * Math.PI;
+            float na = cur + Math.max(-0.15f, Math.min(0.15f, diff));
+            m.vx = (float)Math.cos(na) * m.speed * sp;
+            m.vy = (float)Math.sin(na) * m.speed * sp;
+            m.x += m.vx * 0.016f; m.y += m.vy * 0.016f;
+            if (m.target != null && dist(m.x, m.y, m.target.x, m.target.y) < 3000) {
+                m.target.hp -= m.dmg;
+                Boom bo = new Boom(); bo.x = m.x; bo.y = m.y; bo.born = now; booms.add(bo);
+                // missile habis 1, yg lain tetap cari target baru (loop di atas)
+                missiles.remove(i);
+            }
+        }
+    }
+    float dist(float x1, float y1, float x2, float y2) {
+        float dx = x1 - x2, dy = y1 - y2;
+        return (float)Math.sqrt(dx * dx + dy * dy);
+    }
+
+    // --- PART 3 END, lanjut PART 4 (terakhir) ---
+        // ===== GAMBAR =====
+    @Override protected void onDraw(Canvas c) {
+        super.onDraw(c);
+        if (!splashDone) { drawSplash(c); return; }
+        drawMap(c);
+        drawTowers(c); drawEnemies(c); drawBullets(c); drawBeams(c); drawBooms(c); drawMissiles(c);
+        drawHUD(c); drawButtons(c);
+        if (waitingForGoPlay) drawGoPlay(c);
+        if (statsVisible) drawStats(c);
+        if (settingVisible) drawSetting(c);
+        if (showResetConfirm) drawResetConfirm(c);
+        if (paused) drawPause(c);
+        if (gameOver) { textPaint.setTextSize(90); textPaint.setTextAlign(Paint.Align.CENTER); c.drawText("GAME OVER", getWidth()/2, getHeight()/2, textPaint); }
+        if (victory) { textPaint.setTextSize(90); textPaint.setTextAlign(Paint.Align.CENTER); c.drawText("VICTORY!", getWidth()/2, getHeight()/2, textPaint); }
+    }
+    void drawSplash(Canvas c) {
+        long age = System.currentTimeMillis() - splashStart;
+        // 0-1.2 fade in, 1.2-3.0 nongol, 3.0-3.7 fade out
+        int alpha = 255;
+        if (age < 1200) alpha = (int)(age / 1200f * 255);
+        else if (age > 3000) alpha = (int)((3700 - age) / 700f * 255);
+        if (alpha < 0) alpha = 0; if (alpha > 255) alpha = 255;
+        c.drawColor(Color.BLACK);
+        if (bmpSplash != null) {
+            Paint pp = new Paint(); pp.setAlpha(alpha);
+            c.drawBitmap(bmpSplash, null, new android.graphics.Rect(0, 0, getWidth(), getHeight()), pp);
+        }
+        Paint tp = new Paint(); tp.setColor(Color.WHITE); tp.setTextAlign(Paint.Align.CENTER);
+        tp.setAlpha(alpha); tp.setTextSize(110);
+        c.drawText("GARUDA YUDHA", getWidth()/2, getHeight()/2 - 40, tp);
+        tp.setTextSize(50);
+        c.drawText("v199 - GARUDA DEFENSE", getWidth()/2, getHeight()/2 + 40, tp);
+    }
+    void drawMap(Canvas c) {
+        Bitmap m = bmpMap1;
+        if (currentMap == 2) m = bmpMap2;
+        if (currentMap == 3) m = bmpMap3;
+        if (currentMap == 4) m = bmpMap4;
+        if (m != null) c.drawBitmap(m, null, new android.graphics.Rect(0, 0, getWidth(), getHeight()), paint);
+        else c.drawColor(Color.rgb(20, 60, 20));
+        // grid tipis
+        paint.setColor(Color.argb(30, 255, 255, 255));
+        for (int i = 0; i < 10; i++) c.drawLine(i * getWidth()/10, 0, i * getWidth()/10, getHeight(), paint);
+    }
+    float sx(float wx) { return wx / WORLD_W * getWidth(); }
+    float sy(float wy) { return wy / WORLD_H * getHeight(); }
+    void drawTowers(Canvas c) {
+        for (Tower t : towers) {
+            Bitmap b = null;
+            if (t.type == 1) b = bmpMG[0]; else if (t.type == 2) b = bmpLaser[0]; else b = bmpMissile[0];
+            float x = sx(t.x), y = sy(t.y);
+            if (b != null) c.drawBitmap(b, null, new android.graphics.RectF(x-70, y-70, x+70, y+70), paint);
+            else { paint.setColor(Color.YELLOW); c.drawCircle(x, y, 50, paint); }
+            // ring range nek dipilih
+            if (t == selectedTower) {
+                paint.setColor(Color.argb(60, 0, 255, 255));
+                float r = t.range / WORLD_W * getWidth();
+                c.drawCircle(x, y, r, paint);
+                paint.setColor(Color.CYAN); paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(3);
+                c.drawCircle(x, y, r, paint); paint.setStyle(Paint.Style.FILL);
+            }
+            // HP bar
+            paint.setColor(Color.RED); c.drawRect(x-60, y-90, x+60, y-78, paint);
+            paint.setColor(Color.GREEN); c.drawRect(x-60, y-90, x-60 + 120 * (t.hp / t.maxHp), y-78, paint);
+            textPaint.setTextSize(30); textPaint.setTextAlign(Paint.Align.CENTER); textPaint.setColor(Color.WHITE);
+            c.drawText("Lv" + t.level, x, y+95, textPaint);
+        }
+    }
+    void drawEnemies(Canvas c) {
+        for (Enemy e : enemies) {
+            float x = sx(e.x), y = sy(e.y);
+            if (e.type == 1) { paint.setColor(Color.WHITE); // X drone
+                c.drawLine(x-40, y-40, x+40, y+40, paint); c.drawLine(x-40, y+40, x+40, y-40, paint);
+            } else if (e.type == 2) { paint.setColor(Color.MAGENTA); c.drawCircle(x, y, 45, paint); }
+            else { paint.setColor(Color.RED); // Sohid segitiga
+                android.graphics.Path p = new android.graphics.Path();
+                p.moveTo(x, y-55); p.lineTo(x-45, y+40); p.lineTo(x+45, y+40); p.close();
+                c.drawPath(p, paint);
+            }
+            paint.setColor(Color.RED); c.drawRect(x-40, y-70, x+40, y-60, paint);
+            paint.setColor(Color.GREEN); c.drawRect(x-40, y-70, x-40 + 80 * (e.hp / e.maxHp), y-60, paint);
+        }
+    }
+    void drawBullets(Canvas c) {
+        for (Bullet b : bullets) {
+            paint.setColor(b.fromEnemy ? Color.RED : Color.YELLOW);
+            c.drawCircle(sx(b.x), sy(b.y), b.fromEnemy ? 6 : 12, paint);
+        }
+    }
+    void drawBeams(Canvas c) {
+        paint.setColor(Color.CYAN); paint.setStrokeWidth(8);
+        for (Beam bm : beams) c.drawLine(sx(bm.x1), sy(bm.y1), sx(bm.x2), sy(bm.y2), paint);
+        beams.clear();
+    }
+    void drawBooms(Canvas c) {
+        long now = System.currentTimeMillis();
+        for (int i = booms.size()-1; i >= 0; i--) {
+            Boom b = booms.get(i); long age = now - b.born;
+            if (age > 500) { booms.remove(i); continue; }
+            paint.setColor(Color.argb(150, 255, 120, 0));
+            c.drawCircle(sx(b.x), sy(b.y), age / 500f * 100, paint);
+        }
+    }
+    void drawMissiles(Canvas c) {
+        for (Missile m : missiles) {
+            Bitmap b = bmpMissile[0];
+            float x = sx(m.x), y = sy(m.y);
+            if (b != null) c.drawBitmap(b, null, new android.graphics.RectF(x-25, y-25, x+25, y+25), paint);
+            else { paint.setColor(Color.WHITE); c.drawCircle(x, y, 14, paint); }
+        }
+    }
+    void drawHUD(Canvas c) {
+        textPaint.setTextSize(42); textPaint.setTextAlign(Paint.Align.LEFT); textPaint.setColor(Color.WHITE);
+        c.drawText("Coins: " + (int)gold, 20, 60, textPaint);
+        c.drawText("Lives: " + lives, 20, 110, textPaint);
+        c.drawText("Wave: " + wave + " Map: " + currentMap, 20, 160, textPaint);
+        c.drawText("Kills: " + kills + " Lolos: " + escaped, 20, 210, textPaint);
+        if (selectedBuyType > 0) {
+            textPaint.setColor(Color.YELLOW);
+            c.drawText("Pilih lokasi: Tap peta utk pasang " + (selectedBuyType==1?"MG":selectedBuyType==2?"Laser":"Missile"), 20, 260, textPaint);
+            textPaint.setColor(Color.WHITE);
+        }
+    }
+    void drawButtons(Canvas c) {
+        float y = getHeight() - 260;
+        float w = 200, h = 90;
+        btnQuit.set(20, y, 20+w, y+h); btnPause.set(240, y, 240+w, y+h);
+        btnSetting.set(460, y, 460+w, y+h); btnRestart.set(680, y, 680+w, y+h);
+        btnStats.set(900, y, 900+w, y+h);
+        drawBtn(c, btnQuit, "Quit"); drawBtn(c, btnPause, paused ? "Play" : "Pause");
+        drawBtn(c, btnSetting, "Set"); drawBtn(c, btnRestart, "Restart"); drawBtn(c, btnStats, "Stats");
+        // Buy bar
+        float y2 = getHeight() - 150;
+        btnBuyMG.set(20, y2, 20+300, y2+90); btnBuyLaser.set(340, y2, 340+300, y2+90); btnBuyMissile.set(660, y2, 660+340, y2+90);
+        drawBtn(c, btnBuyMG, "MG " + (int)(setStandardCost*0.25f));
+        drawBtn(c, btnBuyLaser, "Laser " + (int)(setStandardCost*0.75f));
+        drawBtn(c, btnBuyMissile, "Missile " + (int)(setStandardCost*1.26f));
+        // Upgrade / Sell nek tower dipilih
+        if (selectedTower != null) {
+            float y3 = getHeight() - 380;
+            btnUpgrade.set(20, y3, 320, y3+90); btnSell.set(340, y3, 640, y3+90); btnCancelSel.set(660, y3, 960, y3+90);
+            drawBtn(c, btnUpgrade, selectedTower.level >= 3 ? "MAX" : "Upgrade");
+            drawBtn(c, btnSell, "Sell"); drawBtn(c, btnCancelSel, "Cancel");
+        }
+    }
+    void drawBtn(Canvas c, RectF r, String label) {
+        paint.setColor(Color.rgb(60,60,60)); c.drawRoundRect(r, 16, 16, paint);
+        paint.setColor(Color.WHITE); paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(3);
+        c.drawRoundRect(r, 16, 16, paint); paint.setStyle(Paint.Style.FILL);
+        textPaint.setTextSize(32); textPaint.setTextAlign(Paint.Align.CENTER);
+        c.drawText(label, r.centerX(), r.centerY()+12, textPaint);
+    }
+    void drawGoPlay(Canvas c) {
+        btnGoPlay.set(getWidth()/2-200, getHeight()/2+100, getWidth()/2+200, getHeight()/2+220);
+        drawBtn(c, btnGoPlay, "GO PLAY!");
+        textPaint.setTextSize(60); textPaint.setTextAlign(Paint.Align.CENTER);
+        c.drawText("GARUDA DEFENSE", getWidth()/2, getHeight()/2, textPaint);
+    }
+    void drawStats(Canvas c) {
+        paint.setColor(Color.argb(200,0,0,0)); c.drawRect(100,200,getWidth()-100,600,paint);
+        textPaint.setTextAlign(Paint.Align.LEFT); textPaint.setTextSize(40); textPaint.setColor(Color.WHITE);
+        c.drawText("Total Kills: " + totalKills, 150, 300, textPaint);
+        c.drawText("Lolos: " + escaped, 150, 360, textPaint);
+        c.drawText("Wave: " + wave + " Map: " + currentMap, 150, 420, textPaint);
+        c.drawText("Tap Stats lagi utk tutup", 150, 500, textPaint);
+    }
+    void drawSetting(Canvas c) {
+        paint.setColor(Color.argb(230,0,0,0)); c.drawRect(80,150,getWidth()-80, getHeight()-300, paint);
+        textPaint.setTextAlign(Paint.Align.LEFT); textPaint.setTextSize(38); textPaint.setColor(Color.WHITE);
+        int y = 230;
+        c.drawText("SETTING - GARUDA DEFENSE", 130, y, textPaint); y += 60;
+        c.drawText("HP Tower: " + (int)setTowerHP, 130, y, textPaint); y += 55;
+        c.drawText("Damage: " + (int)setBulletDamage, 130, y, textPaint); y += 55;
+        c.drawText("Cost Std: " + (int)setStandardCost, 130, y, textPaint); y += 55;
+        c.drawText("Game Speed: " + setGameSpeed, 130, y, textPaint); y += 55;
+        c.drawText("Missile Life: " + setMissileLife + "s", 130, y, textPaint); y += 55;
+        c.drawText("Coins Awal: " + (int)setInitialCoins, 130, y, textPaint); y += 55;
+        c.drawText("Range: " + (int)setDetectionRange, 130, y, textPaint); y += 55;
+        c.drawText("Missile Speed: " + (int)setMissileSpeed, 130, y, textPaint); y += 55;
+        c.drawText("Drone Speed: " + (int)setDroneSpeed, 130, y, textPaint); y += 60;
+        c.drawText("Tap Set lagi utk tutup. Edit via kode / reset.", 130, y, textPaint); y += 60;
+        btnReset.set(130, y, 430, y+90); drawBtn(c, btnReset, "RESET");
+        btnCloseSetting.set(460, y, 760, y+90); drawBtn(c, btnCloseSetting, "Tutup");
+    }
+    void drawResetConfirm(Canvas c) {
+        paint.setColor(Color.argb(220,0,0,0)); c.drawRect(150,400,getWidth()-150,800,paint);
+        textPaint.setTextAlign(Paint.Align.CENTER); textPaint.setTextSize(42);
+        c.drawText("RESET semua setting + game?", getWidth()/2, 500, textPaint);
+        c.drawText("Map baru, bukan map terakhir.", getWidth()/2, 560, textPaint);
+        btnResetYes.set(200, 620, 500, 710); btnResetNo.set(getWidth()-500, 620, getWidth()-200, 710);
+        drawBtn(c, btnResetYes, "YA RESET"); drawBtn(c, btnResetNo, "BATAL");
+    }
+    void drawPause(Canvas c) {
+        textPaint.setTextSize(90); textPaint.setTextAlign(Paint.Align.CENTER);
+        c.drawText("PAUSED", getWidth()/2, getHeight()/2, textPaint);
+    }
+
+    // ===== TOUCH =====
+    @Override public boolean onTouchEvent(MotionEvent ev) {
+        if (ev.getAction() != MotionEvent.ACTION_DOWN) return true;
+        float tx = ev.getX(), ty = ev.getY();
+        if (!splashDone) return true;
+        if (showResetConfirm) {
+            if (btnResetYes.contains(tx, ty)) { showResetConfirm = false; settingVisible = false; resetAllSettings(); }
+            else if (btnResetNo.contains(tx, ty)) showResetConfirm = false;
+            return true;
+        }
+        if (settingVisible) {
+            if (btnReset.contains(tx, ty)) { showResetConfirm = true; return true; }
+            if (btnCloseSetting.contains(tx, ty) || btnSetting.contains(tx, ty)) { settingVisible = false; saveSettings(); return true; }
+            return true;
+        }
+        if (btnGoPlay.contains(tx, ty) && waitingForGoPlay) { waitingForGoPlay = false; gameplayStartTime = System.currentTimeMillis(); return true; }
+        if (btnQuit.contains(tx, ty)) { saveProgressPublic(); Toast.makeText(ctx, "Quit - progress disimpan", Toast.LENGTH_SHORT).show(); return true; }
+        if (btnPause.contains(tx, ty)) { paused = !paused; return true; }
+        if (btnSetting.contains(tx, ty)) { settingVisible = true; return true; }
+        if (btnRestart.contains(tx, ty)) { resetGameplay(); return true; }
+        if (btnStats.contains(tx, ty)) { statsVisible = !statsVisible; return true; }
+        if (btnBuyMG.contains(tx, ty)) { selectedBuyType = 1; selectedTower = null; return true; }
+        if (btnBuyLaser.contains(tx, ty)) { selectedBuyType = 2; selectedTower = null; return true; }
+        if (btnBuyMissile.contains(tx, ty)) { selectedBuyType = 3; selectedTower = null; return true; }
+        if (selectedTower != null) {
+            if (btnUpgrade.contains(tx, ty)) {
+                if (selectedTower.level >= 3) Toast.makeText(ctx, "Sudah MAX Lv3", Toast.LENGTH_SHORT).show();
+                else {
+                    float uc = selectedTower.cost * 0.37f;
+                    if (gold >= uc) { gold -= uc; selectedTower.doUpgrade(); Toast.makeText(ctx, "Upgrade Lv" + selectedTower.level, Toast.LENGTH_SHORT).show(); }
+                    else Toast.makeText(ctx, "Coins kurang", Toast.LENGTH_SHORT).show();
+                }
+                return true;
+            }
+            if (btnSell.contains(tx, ty)) { gold += selectedTower.cost * 0.5f; towers.remove(selectedTower); selectedTower = null; return true; }
+            if (btnCancelSel.contains(tx, ty)) { selectedTower = null; return true; }
+        }
+        // Tap peta: pilih tower yg ada, atau pasang baru
+        if (!waitingForGoPlay && !paused) {
+            float wx = tx / getWidth() * WORLD_W;
+            float wy = ty / getHeight() * WORLD_H;
+            // cek tower terdekat
+            Tower near = null; float best = 99999999;
+            for (Tower t : towers) { float d = dist(wx, wy, t.x, t.y); if (d < 6000 && d < best) { best = d; near = t; } }
+            if (near != null && selectedBuyType == 0) { selectedTower = near; return true; }
+            if (selectedBuyType > 0) {
+                Tower tmp = new Tower(wx, wy, selectedBuyType);
+                if (gold >= tmp.cost) { gold -= tmp.cost; towers.add(tmp); selectedBuyType = 0; }
+                else Toast.makeText(ctx, "Coins kurang! Butuh " + (int)tmp.cost, Toast.LENGTH_SHORT).show();
+                return true;
+            }
+        }
+        return true;
+    }
+    public void resume() { paused = false; }
+    public void pause() { paused = true; saveProgressPublic(); }
+}
