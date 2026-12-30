@@ -1,4 +1,4 @@
-package com.example.towerdefense;
+package com.example.towdef;
 
 import android.app.Activity;
 import android.app.AlertDialog;
